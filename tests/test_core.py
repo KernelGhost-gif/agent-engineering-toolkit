@@ -66,6 +66,11 @@ class PolicyTests(unittest.TestCase):
         result = PolicyEngine(self.root, None).evaluate("write", "src/new.py")
         self.assertFalse(result.allowed)
 
+    def test_unknown_operation_without_target_is_blocked(self) -> None:
+        result = self.engine.evaluate("unknown")
+        self.assertFalse(result.allowed)
+        self.assertEqual(result.classification.value, "BLOCKED")
+
 
 class EvidenceTests(unittest.TestCase):
     def setUp(self) -> None:

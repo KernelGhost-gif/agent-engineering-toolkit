@@ -45,6 +45,15 @@ class PolicyEngine:
         normalized_operation = operation.lower()
         is_read = normalized_operation in {"read", "search", "list", "inspect"}
         is_write = normalized_operation in {"write", "edit", "delete", "move", "create"}
+        is_known = is_read or is_write or normalized_operation == "execute"
+        if not is_known:
+            return PolicyDecision(
+                OperationClass.BLOCKED,
+                False,
+                "Unknown operation type; side effects cannot be established safely.",
+                normalized_operation,
+                target,
+            )
         if command and _DESTRUCTIVE.search(command):
             return PolicyDecision(
                 OperationClass.BLOCKED, False,
