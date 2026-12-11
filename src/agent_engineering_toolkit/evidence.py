@@ -27,6 +27,23 @@ def add_claim(store: StateStore, claim: ClaimRecord) -> None:
 
 def validate_claims(store: StateStore) -> list[dict[str, Any]]:
     evidence_by_id = {entry["evidence_id"]: entry for entry in store.evidence()}
+    successful_test_evidence: set[str] = set()
+    for run in store.test_runs():
+        evidence_id = run.get("evidence_id")
+        evidence = evidence_by_id.get(evidence_id)
+        if (
+            evidence
+            and evidence.get("kind") == "test"
+            and evidence.get("run_id") == run.get("run_id")
+            and evidence.get("command") == run.get("command")
+            and evidence.get("exit_code") == run.get("exit_code")
+            and evidence.get("timed_out") == run.get("timed_out")
+            and run.get("exit_code") == 0
+            and not run.get("timed_out")
+            and run.get("result") == "PASS"
+        ):
+            successful_test_evidence.add(evidence_id)
+
     results: list[dict[str, Any]] = []
     for claim in store.claims():
         classification = claim["classification"]
@@ -41,15 +58,18 @@ def validate_claims(store: StateStore) -> list[dict[str, Any]]:
         if verified_class and not linked:
             errors.append("Verified classification requires at least one evidence record.")
         if classification == "TESTED" and not any(
-            item["kind"] == "test" and item.get("exit_code") == 0 and not item.get("timed_out")
+            item["kind"] == "test" and item["evidence_id"] in successful_test_evidence
             for item in linked
         ):
-            errors.append("TESTED requires a linked test record with an observed zero exit code.")
+            errors.append(
+                "TESTED requires evidence linked to an AET-recorded command run with exit code 0."
+            )
         if classification == "DOCUMENTED" and not any(
             item["kind"] == "url" and item.get("source_url") and item.get("publisher")
+            and item.get("retrieved_at")
             for item in linked
         ):
-            errors.append("DOCUMENTED requires URL evidence with a publisher.")
+            errors.append("DOCUMENTED requires retrieved URL evidence with a publisher.")
         if classification in {"INFERRED", "HYPOTHESIS", "UNKNOWN", "CONTRADICTED"}:
             errors.append(f"{classification} is not eligible for verified reporting.")
         results.append(
@@ -117,6 +137,7 @@ def build_report(store: StateStore) -> str:
     lines.extend([
         "", "## Limitations", "",
         "- A claim's classification is an assertion by the recorder; this gate validates provenance fields, not semantic truth.",
+        "- TESTED eligibility requires a linked evidence record and matching AET run record. Local state remains user-editable.",
         "- A successful process exit proves only that the recorded command exited successfully in its recorded scope.",
         "- Visual inspection is limited to the routes, browsers, states, and viewports captured in the stored run records.",
         "- No claim of exhaustive testing, universal compatibility, or absence of defects is made.", "",

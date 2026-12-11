@@ -132,7 +132,7 @@ python -m unittest discover -s tests -v
 ruff check src tests
 ~~~
 
-CI runs the unittest suite and Ruff lint on Python 3.11.
+CI runs Ruff, the unittest suite, and a package wheel build on Python 3.11–3.13.
 
 ## Current release limitations
 

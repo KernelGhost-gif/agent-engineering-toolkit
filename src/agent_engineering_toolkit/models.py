@@ -53,7 +53,7 @@ class TaskContract:
     status: str = "active"
 
     def validate(self) -> None:
-        if not self.objective.strip():
+        if not isinstance(self.objective, str) or not self.objective.strip():
             raise ValueError("The task objective must not be empty.")
         if self.schema_version != 1:
             raise ValueError(f"Unsupported task contract schema: {self.schema_version}")
@@ -63,14 +63,18 @@ class TaskContract:
             "unresolved_questions", "completion_conditions",
         ):
             values = getattr(self, field_name)
-            if any(not isinstance(value, str) or not value.strip() for value in values):
-                raise ValueError(f"{field_name} must contain non-empty strings.")
+            if not isinstance(values, list) or any(
+                not isinstance(value, str) or not value.strip() for value in values
+            ):
+                raise ValueError(f"{field_name} must be a list of non-empty strings.")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> TaskContract:
+        if not isinstance(data, dict):
+            raise ValueError("Task contract data must be a JSON object.")
         allowed = cls.__dataclass_fields__.keys()
         contract = cls(**{key: value for key, value in data.items() if key in allowed})
         contract.validate()
@@ -105,6 +109,7 @@ class EvidenceRecord:
     command: list[str] | None = None
     exit_code: int | None = None
     timed_out: bool = False
+    run_id: str | None = None
     environment: str | None = None
     test_scope: str | None = None
     source_url: str | None = None
@@ -117,7 +122,7 @@ class EvidenceRecord:
     def validate(self) -> None:
         if self.kind not in {"file", "command", "test", "url", "observation", "screenshot"}:
             raise ValueError(f"Unsupported evidence kind: {self.kind}")
-        if not self.detail.strip():
+        if not isinstance(self.detail, str) or not self.detail.strip():
             raise ValueError("Evidence detail must not be empty.")
         if (self.line_start is not None and self.line_start < 1) or (
             self.line_end is not None and self.line_end < 1
@@ -127,8 +132,11 @@ class EvidenceRecord:
             raise ValueError("line_end must not be before line_start.")
         if self.kind == "url" and not self.source_url:
             raise ValueError("URL evidence requires source_url.")
-        if self.kind == "test" and self.exit_code is None and not self.timed_out:
-            raise ValueError("Test evidence requires an actual exit_code or timed_out=true.")
+        if self.kind == "test":
+            if not self.run_id or not self.command:
+                raise ValueError("Test evidence must reference an AET-run command and run_id.")
+            if self.exit_code is None and not self.timed_out:
+                raise ValueError("Test evidence requires an actual exit_code or timed_out=true.")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

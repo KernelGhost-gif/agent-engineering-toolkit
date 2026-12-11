@@ -76,35 +76,81 @@ class EvidenceTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp.cleanup()
 
-    def test_tested_claim_requires_successful_test_evidence(self) -> None:
-        bad = EvidenceRecord(kind="test", detail="failing test", exit_code=1)
-        self.store.add_evidence(bad)
-        claim = ClaimRecord(
-            text="The fix passed tests",
-            classification=ClaimClass.TESTED,
-            evidence_ids=[bad.evidence_id],
+    def _test_evidence(self, run_id: str, exit_code: int) -> EvidenceRecord:
+        command = ["python", "-m", "unittest"]
+        evidence = EvidenceRecord(
+            kind="test", detail="AET command runner execution", run_id=run_id,
+            command=command, exit_code=exit_code,
         )
-        self.store.add_claim(claim)
-        result = validate_claims(self.store)[0]
-        self.assertFalse(result["eligible_as_verified"])
-        self.assertTrue(any("zero exit code" in error for error in result["errors"]))
-
-    def test_tested_claim_accepts_successful_test_evidence(self) -> None:
-        evidence = EvidenceRecord(kind="test", detail="test command exit 0", exit_code=0)
         self.store.add_evidence(evidence)
+        result = {
+            "run_id": run_id, "timestamp": evidence.timestamp, "command": command,
+            "cwd": str(self.root), "environment": {"python": "3.11"},
+            "exit_code": exit_code, "timed_out": False,
+            "duration_seconds": 0.1, "stdout": "", "stderr": "", "error": None,
+            "result": "PASS" if exit_code == 0 else "FAIL",
+            "evidence_id": evidence.evidence_id,
+        }
+        self.store.add_test_run(result)
+        return evidence
+
+    def test_tested_claim_requires_successful_test_evidence(self) -> None:
+        bad = self._test_evidence("run-fail", exit_code=1)
         self.store.add_claim(
             ClaimRecord(
-                text="The targeted test passed",
-                classification=ClaimClass.TESTED,
+                text="The fix passed tests", classification=ClaimClass.TESTED,
+                evidence_ids=[bad.evidence_id],
+            )
+        )
+        result = validate_claims(self.store)[0]
+        self.assertFalse(result["eligible_as_verified"])
+        self.assertTrue(any("exit code 0" in error for error in result["errors"]))
+
+    def test_tested_claim_accepts_successful_runner_evidence(self) -> None:
+        evidence = self._test_evidence("run-pass", exit_code=0)
+        self.store.add_claim(
+            ClaimRecord(
+                text="The targeted test passed", classification=ClaimClass.TESTED,
                 evidence_ids=[evidence.evidence_id],
             )
         )
         self.assertTrue(validate_claims(self.store)[0]["eligible_as_verified"])
 
-    def test_documented_claim_requires_publisher_and_url(self) -> None:
+    def test_test_evidence_without_run_record_is_not_verified(self) -> None:
+        evidence = EvidenceRecord(
+            kind="test", detail="Claimed test result", run_id="unrecorded",
+            command=["pytest"], exit_code=0,
+        )
+        self.store.add_evidence(evidence)
+        self.store.add_claim(
+            ClaimRecord(
+                text="A test passed", classification=ClaimClass.TESTED,
+                evidence_ids=[evidence.evidence_id],
+            )
+        )
+        self.assertFalse(validate_claims(self.store)[0]["eligible_as_verified"])
+
+    def test_test_evidence_cannot_omit_runner_reference(self) -> None:
+        with self.assertRaises(ValueError):
+            EvidenceRecord(kind="test", detail="Unverified manual test", exit_code=0).validate()
+
+    def test_run_record_must_match_test_evidence(self) -> None:
+        evidence = EvidenceRecord(
+            kind="test", detail="Test output", run_id="one",
+            command=["pytest"], exit_code=0,
+        )
+        self.store.add_evidence(evidence)
+        with self.assertRaises(ValueError):
+            self.store.add_test_run({
+                "run_id": "two", "timestamp": evidence.timestamp,
+                "command": ["pytest"], "exit_code": 0, "timed_out": False,
+                "result": "PASS", "evidence_id": evidence.evidence_id,
+            })
+
+    def test_documented_claim_requires_publisher_and_retrieved_url(self) -> None:
         evidence = EvidenceRecord(
             kind="url", detail="Official contract", source_url="https://example.test/docs",
-            publisher="Example Documentation",
+            publisher="Example Documentation", retrieved_at="2026-12-11T00:00:00Z",
         )
         self.store.add_evidence(evidence)
         self.store.add_claim(
@@ -118,7 +164,10 @@ class EvidenceTests(unittest.TestCase):
 
     def test_inferred_claim_is_never_verified(self) -> None:
         self.store.add_claim(
-            ClaimRecord(text="Probably fixed", classification=ClaimClass.INFERRED, consequential=False)
+            ClaimRecord(
+                text="Probably fixed", classification=ClaimClass.INFERRED,
+                consequential=False,
+            )
         )
         self.assertFalse(validate_claims(self.store)[0]["eligible_as_verified"])
 

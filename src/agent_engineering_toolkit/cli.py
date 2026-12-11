@@ -83,7 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
     evidence_commands = evidence.add_subparsers(dest="evidence_command", required=True)
     evidence_add = evidence_commands.add_parser("add")
     evidence_add.add_argument("--kind", required=True, choices=[
-        "file", "command", "test", "url", "observation", "screenshot"
+        "file", "command", "url", "observation", "screenshot"
     ])
     evidence_add.add_argument("--detail", required=True)
     evidence_add.add_argument("--file")
@@ -93,8 +93,6 @@ def build_parser() -> argparse.ArgumentParser:
     evidence_add.add_argument("--publisher")
     evidence_add.add_argument("--passage")
     evidence_add.add_argument("--publication-date")
-    evidence_add.add_argument("--exit-code", type=int)
-    evidence_add.add_argument("--timed-out", action="store_true")
     evidence_add.add_argument("--test-scope")
     evidence_add.add_argument("--environment")
     evidence_add.add_argument("--output-excerpt")
@@ -146,14 +144,10 @@ def _init(args: argparse.Namespace) -> int:
     if store.load_contract() and not args.replace:
         raise ValueError("A task contract already exists. Use --replace to replace it explicitly.")
     contract = TaskContract(
-        objective=args.objective,
-        requirements=args.requirements,
-        acceptance_criteria=args.acceptance_criteria,
-        required_paths=args.required_paths,
-        allowed_paths=args.allowed_paths or ["."],
-        prohibited_paths=args.prohibited_paths,
-        dependencies=args.dependencies,
-        completion_conditions=args.completion_conditions,
+        objective=args.objective, requirements=args.requirements,
+        acceptance_criteria=args.acceptance_criteria, required_paths=args.required_paths,
+        allowed_paths=args.allowed_paths or ["."], prohibited_paths=args.prohibited_paths,
+        dependencies=args.dependencies, completion_conditions=args.completion_conditions,
         strict_scope=not args.advisory,
     )
     store.save_contract(contract)
@@ -181,14 +175,10 @@ def _context(args: argparse.Namespace) -> int:
         print("No active task contract. Run aet init before modifying files.")
         return 1
     for label, value in (
-        ("ACTIVE OBJECTIVE", contract.objective),
-        ("REQUIREMENTS", contract.requirements),
-        ("ACCEPTANCE", contract.acceptance_criteria),
-        ("REQUIRED PATHS", contract.required_paths),
-        ("ALLOWED PATHS", contract.allowed_paths),
-        ("PROHIBITED PATHS", contract.prohibited_paths),
-        ("OUTSTANDING WORK", contract.outstanding_work),
-        ("VERIFIED FINDINGS", contract.verified_findings),
+        ("ACTIVE OBJECTIVE", contract.objective), ("REQUIREMENTS", contract.requirements),
+        ("ACCEPTANCE", contract.acceptance_criteria), ("REQUIRED PATHS", contract.required_paths),
+        ("ALLOWED PATHS", contract.allowed_paths), ("PROHIBITED PATHS", contract.prohibited_paths),
+        ("OUTSTANDING WORK", contract.outstanding_work), ("VERIFIED FINDINGS", contract.verified_findings),
         ("UNRESOLVED QUESTIONS", contract.unresolved_questions),
     ):
         print(f"{label}: {value if isinstance(value, str) else json.dumps(value)}")
@@ -212,8 +202,8 @@ def _add_evidence(args: argparse.Namespace) -> int:
         file_path=args.file, line_start=args.line_start, line_end=args.line_end,
         source_url=args.source_url, publisher=args.publisher, passage=args.passage,
         publication_date=args.publication_date, retrieved_at=utc_now() if args.source_url else None,
-        exit_code=args.exit_code, timed_out=args.timed_out, test_scope=args.test_scope,
-        environment=args.environment, output_excerpt=redact(args.output_excerpt or ""),
+        test_scope=args.test_scope, environment=args.environment,
+        output_excerpt=redact(args.output_excerpt or ""),
     )
     store.add_evidence(evidence)
     print(evidence.evidence_id)
@@ -265,24 +255,24 @@ def _test_run(args: argparse.Namespace) -> int:
     timed_out = run["timed_out"]
     exit_code = run["exit_code"]
     outcome = "PASS" if exit_code == 0 and not timed_out else "FAIL"
+    run_id = str(uuid4())
+    evidence = EvidenceRecord(
+        kind="test", detail=f"Executed {' '.join(shlex.quote(part) for part in argv)}; result={outcome}.",
+        repository=str(_root(args)), command=argv, exit_code=exit_code, timed_out=timed_out,
+        run_id=run_id, environment=json.dumps({"platform": platform.platform(), "python": platform.python_version()}),
+        test_scope="Explicitly invoked command; see the run record for captured output.",
+        output_excerpt=(stdout + "\n" + stderr)[-12000:],
+    )
     result = {
-        "run_id": str(uuid4()), "timestamp": timestamp, "command": argv,
+        "run_id": run_id, "timestamp": timestamp, "command": argv,
         "cwd": str(_root(args)),
         "environment": {"platform": platform.platform(), "python": platform.python_version()},
         "exit_code": exit_code, "timed_out": timed_out,
         "duration_seconds": run["duration_seconds"],
         "stdout": stdout, "stderr": stderr, "error": run["error"], "result": outcome,
+        "evidence_id": evidence.evidence_id,
     }
-    evidence = EvidenceRecord(
-        kind="test",
-        detail=f"Executed {' '.join(shlex.quote(part) for part in argv)}; result={outcome}.",
-        repository=str(_root(args)), command=argv, exit_code=exit_code, timed_out=timed_out,
-        environment=json.dumps(result["environment"]),
-        test_scope="Explicitly invoked command; see the run record for captured output.",
-        output_excerpt=(stdout + "\n" + stderr)[-12000:],
-    )
     store.add_evidence(evidence)
-    result["evidence_id"] = evidence.evidence_id
     store.add_test_run(result)
     print(f"{outcome}: {' '.join(shlex.quote(part) for part in argv)}")
     print(f"Exit code: {exit_code}; timed_out: {timed_out}; duration: {run['duration_seconds']}s")
@@ -307,14 +297,17 @@ def _visual(args: argparse.Namespace) -> int:
     store = _store(args)
     for finding in result["findings"]:
         store.add_finding(finding)
-    store.add_test_run({
-        "run_id": result["run_id"], "timestamp": result["timestamp"],
-        "command": ["aet", "visual", "inspect", "--url", args.url],
-        "cwd": str(_root(args)), "environment": {"browser": args.browser},
-        "exit_code": 0 if result["navigation_succeeded"] else 1, "timed_out": False,
-        "duration_seconds": result["duration_seconds"],
-        "result": "PASS" if result["navigation_succeeded"] else "FAIL",
-        "evidence_id": None, "visual": True,
+    store.add_evidence(EvidenceRecord(
+        kind="screenshot",
+        detail=f"Browser inspection report for {args.url}; {len(result['viewports'])} viewport(s) attempted.",
+        repository=str(_root(args)),
+        file_path=str(Path(".aet") / "visual-runs" / result["run_id"] / "report.json"),
+    ))
+    store.add_event({
+        "classification": "SUPPORTING", "allowed": True,
+        "operation": "visual_inspection", "target": args.url,
+        "reason": "Recorded browser inspection; see the run report and screenshots under .aet/visual-runs.",
+        "timestamp": result["timestamp"],
     })
     _print_json(result)
     return 0 if result["navigation_succeeded"] else 1

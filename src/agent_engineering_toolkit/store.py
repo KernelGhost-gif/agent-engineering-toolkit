@@ -109,6 +109,25 @@ class StateStore:
         self._insert("claims", claim.claim_id, claim.to_dict(), claim.timestamp)
 
     def add_test_run(self, result: dict[str, Any]) -> None:
+        if not isinstance(result, dict):
+            raise ValueError("Test run must be a JSON object.")
+        evidence_id = result.get("evidence_id")
+        evidence = next(
+            (item for item in self.evidence() if item["evidence_id"] == evidence_id),
+            None,
+        )
+        if not evidence or evidence.get("kind") != "test":
+            raise ValueError("A recorded test run must reference an existing AET test evidence record.")
+        for field in ("run_id", "command", "exit_code", "timed_out"):
+            if evidence.get(field) != result.get(field):
+                raise ValueError(f"Test evidence and run record disagree on {field}.")
+        if not result.get("run_id") or not result.get("command"):
+            raise ValueError("Test run requires a run_id and non-empty command.")
+        expected_result = (
+            "PASS" if result.get("exit_code") == 0 and not result.get("timed_out") else "FAIL"
+        )
+        if result.get("result") != expected_result:
+            raise ValueError("Test result label does not agree with the recorded process outcome.")
         self._insert("test_runs", result["run_id"], result, result["timestamp"])
 
     def add_event(self, event: dict[str, Any]) -> None:
@@ -155,8 +174,7 @@ class StateStore:
                 ],
             },
             "agent-state.json": {
-                "schema_version": 1,
-                "updated_at": utc_now(),
+                "schema_version": 1, "updated_at": utc_now(),
                 "contract_id": contract.contract_id if contract else None,
                 "status": contract.status if contract else "uninitialized",
                 "last_event": self.events()[-1] if self.events() else None,

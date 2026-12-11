@@ -30,14 +30,13 @@ TOOLS = [
     },
     {
         "name": "record_evidence",
-        "description": "Record provenance metadata. This does not independently verify the content.",
+        "description": "Record non-execution provenance metadata. Test evidence is only created by AET's command runner.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "kind": {"type": "string", "enum": ["file", "command", "test", "url", "observation", "screenshot"]},
+                "kind": {"type": "string", "enum": ["file", "command", "url", "observation", "screenshot"]},
                 "detail": {"type": "string"}, "file_path": {"type": "string"},
                 "source_url": {"type": "string"}, "publisher": {"type": "string"},
-                "exit_code": {"type": "integer"}, "timed_out": {"type": "boolean"},
             },
             "required": ["kind", "detail"], "additionalProperties": False,
         },
@@ -90,7 +89,6 @@ class MCPServer:
                 kind=arguments["kind"], detail=arguments["detail"],
                 repository=str(self.store.root), file_path=arguments.get("file_path"),
                 source_url=arguments.get("source_url"), publisher=arguments.get("publisher"),
-                exit_code=arguments.get("exit_code"), timed_out=arguments.get("timed_out", False),
             )
             self.store.add_evidence(record)
             return record.to_dict()

@@ -27,7 +27,7 @@ The visual inspector launches a real browser against the explicitly supplied URL
 
 ## Claims and reports
 
-Evidence IDs establish a local provenance link, not semantic truth. A person or agent can record an inaccurate observation. The report gate checks required evidence types and successful recorded exit codes, but it does not prove a source passage is authoritative or that a test exercises the claimed behavior. TESTED claims require an actual AET test-run evidence record that exited zero. DOCUMENTED claims require a source URL and publisher. Claims marked INFERRED, HYPOTHESIS, UNKNOWN, or CONTRADICTED are never eligible for verified reporting.
+Evidence IDs establish a local provenance link, not semantic truth. A person or agent can record an inaccurate observation. The report gate checks required evidence types and successful recorded exit codes, but it does not prove a source passage is authoritative or that a test exercises the claimed behavior. TESTED claims require a matching AET test evidence record and command-run record, including the same run ID, command, exit code, timeout state, and a successful zero exit. DOCUMENTED claims require a source URL and publisher. Claims marked INFERRED, HYPOTHESIS, UNKNOWN, or CONTRADICTED are never eligible for verified reporting.
 
 ## Threat model limitations
 
