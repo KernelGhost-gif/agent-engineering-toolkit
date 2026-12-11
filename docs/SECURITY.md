@@ -1,0 +1,34 @@
+# Security and trust boundaries
+
+## Local data
+
+AET is local-first. The core has no telemetry client and does not upload repository data, prompts, screenshots, evidence, or test output. State is stored under .aet/ in the selected project and .aet/ is ignored by the supplied .gitignore template. Treat that folder as potentially sensitive: it can contain command output, paths, URLs, and screenshots.
+
+Evidence output is redacted for common token/password/secret assignment patterns. This is best-effort text redaction, not a secrets scanner. Review exports before sharing them.
+
+The dashboard binds to loopback only and is read-only. It does not provide authentication because it is not designed for remote exposure. Do not reverse-proxy or expose it to a network without adding an authentication and transport layer.
+
+## Enforcement boundaries
+
+- AET can enforce rules only at configured hook points that the host actually invokes.
+- Structured file tools with identifiable paths can be checked against required, allowed, and prohibited paths.
+- Read-only investigation outside the allowlist remains possible and is classified OPTIONAL.
+- Shell commands are not a security sandbox. AET blocks several destructive command patterns, but it cannot reliably infer every filesystem, network, process, or environment side effect from arbitrary shell text.
+- Tool aliases, indirect writes, scripts, subprocesses, remote agents, hosted tools, and host-specific bypasses can evade hook checks.
+- The MCP interface can be advisory if the host or agent does not call it before an operation.
+- Antigravity documents that non-zero hook exits are ignored. AET emits a structured denial with exit code zero on handler errors, but a missing executable, timeout, or host-level hook failure is outside that protection.
+- A hook is not a replacement for OS permissions, a container, a filesystem sandbox, code review, backups, or host approval settings.
+
+## Execution safety
+
+aet test run executes the exact argument vector supplied after --, with shell=False, in the selected repository root. It applies a timeout and records the exit code. The command itself can still modify files, contact networks, or change external services. Run tests in a disposable or sandboxed environment when side effects are possible.
+
+The visual inspector launches a real browser against the explicitly supplied URL. Localhost and HTTPS are accepted. The browser may load network resources from the page. Use a test environment and test accounts; do not point it at production workflows or pages that trigger side effects. The inspector does not click buttons or submit forms.
+
+## Claims and reports
+
+Evidence IDs establish a local provenance link, not semantic truth. A person or agent can record an inaccurate observation. The report gate checks required evidence types and successful recorded exit codes, but it does not prove a source passage is authoritative or that a test exercises the claimed behavior. TESTED claims require an actual AET test-run evidence record that exited zero. DOCUMENTED claims require a source URL and publisher. Claims marked INFERRED, HYPOTHESIS, UNKNOWN, or CONTRADICTED are never eligible for verified reporting.
+
+## Threat model limitations
+
+This initial release does not implement OS-level process isolation, resource quotas for arbitrary child processes, credential vaulting, a full shell AST/effect analyzer, semantic natural-language claim extraction, multi-agent consensus, mutation testing, coverage-guided fuzzing, race exploration, a complete security scanner, or full accessibility conformance. Treat these as explicit gaps, not hidden capabilities.

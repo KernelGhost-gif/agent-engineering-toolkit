@@ -1,0 +1,17 @@
+{
+  "agent-engineering-toolkit": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "aet hook antigravity",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

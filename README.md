@@ -1,2 +1,139 @@
-# agent-engineering-toolkit
-A local-first engineering framework for AI coding agents, providing task enforcement, evidence-based verification, deep bug discovery, automated testing, and real-browser visual QA.
+# Agent Engineering Toolkit
+
+**A local-first engineering guardrail for AI coding agents.**
+
+Agent Engineering Toolkit (AET) keeps coding work anchored to an explicit task contract, records evidence behind consequential claims, runs commands with captured results, and inspects real web pages in a browser. It integrates through documented host hooks where available and exposes a small MCP server for other clients.
+
+AET is intentionally not a universal agent sandbox. It can deny operations only at lifecycle hooks the host actually invokes. Shell command text is not a complete model of filesystem or process side effects, and evidence provenance does not prove semantic truth.
+
+## What is implemented
+
+- **Task contract:** objective, requirements, acceptance criteria, required/allowed/prohibited paths, dependencies, and completion conditions.
+- **Scope policy:** REQUIRED, SUPPORTING, OPTIONAL, DISTRACTION, and BLOCKED classifications. Read-only investigation outside the allowlist remains possible. Strict mode denies out-of-scope structured writes.
+- **Durable local state:** SQLite with versioned schema plus readable JSON/JSONL exports under .aet/.
+- **Evidence and claims:** OBSERVED, TESTED, DOCUMENTED, INFERRED, HYPOTHESIS, UNKNOWN, and CONTRADICTED classifications. Report checks require provenance appropriate to the class.
+- **Recorded test runner:** executes an explicit argument vector without a shell, records actual exit code, timeout, environment, duration, and bounded/redacted output.
+- **Browser QA:** optional Playwright inspection at multiple viewports, screenshots, document overflow, accessible names, form labels, image alt/load checks, console exceptions, failed requests, and HTTP errors.
+- **Read-only dashboard:** a self-hosted loopback web panel derived from recorded project state.
+- **Agent connectivity:** Codex, Claude Code, and Antigravity pre-tool hook templates, plus a small stdio MCP server.
+
+## Quick start
+
+Requires Python 3.11 or newer.
+
+~~~sh
+python -m pip install .
+aet --version
+~~~
+
+Initialize a contract in the repository being worked on. Be deliberate about the path allowlist:
+
+~~~sh
+aet init \
+  --objective "Fix search filtering without changing unrelated pages" \
+  --requirement "Preserve the selected sort order" \
+  --acceptance "Filtering and clearing filters both work" \
+  --required-path src/search/filter.py \
+  --allow src/search \
+  --allow tests/search
+~~~
+
+Inspect the persisted contract and current state:
+
+~~~sh
+aet status
+aet context
+~~~
+
+Evaluate an operation:
+
+~~~sh
+aet policy evaluate --operation edit --target src/search/filter.py
+aet policy evaluate --operation edit --target src/account/profile.py
+~~~
+
+Run and record a real command:
+
+~~~sh
+aet test run --timeout 180 -- python -m unittest discover -s tests -v
+~~~
+
+Record external documentation evidence and a claim:
+
+~~~sh
+aet evidence add --kind url \
+  --detail "Official reference describing the hook response schema" \
+  --source-url https://docs.example.test/hooks \
+  --publisher "Example Documentation"
+
+aet claim add --text "The hook response uses the documented schema" \
+  --classification DOCUMENTED --evidence YOUR_EVIDENCE_ID
+~~~
+
+Generate a verification report:
+
+~~~sh
+aet report --strict
+~~~
+
+The report returns a non-zero exit status when a recorded claim is not eligible for verified reporting. It does not certify that the claim is semantically true.
+
+## Browser inspection
+
+Install the optional browser dependency and Chromium:
+
+~~~sh
+python -m pip install ".[browser]"
+playwright install chromium
+~~~
+
+Start the application in a test environment, then inspect its reachable local URL:
+
+~~~sh
+aet visual inspect --url http://127.0.0.1:3000 \
+  --viewport 390x844 --viewport 768x1024 --viewport 1440x900
+~~~
+
+AET captures screenshots and a machine-readable report under .aet/visual-runs/. It does not click controls or submit forms because those actions may change application data. The initial visual analyzer does not replace axe-core, manual keyboard/screen-reader testing, contrast measurement, or human visual review. Source-file localization is reported unavailable unless the app supplies source maps or instrumentation.
+
+## Dashboard
+
+~~~sh
+aet dashboard
+~~~
+
+Open the loopback URL printed by the command. The dashboard is read-only and binds only to loopback addresses.
+
+## Integrations
+
+See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) for the host-specific setup and capability boundaries. Configuration templates:
+
+- [Codex](adapters/codex/hooks.json)
+- [Claude Code](adapters/claude/settings.json)
+- [Antigravity](adapters/antigravity/hooks.json)
+
+The local MCP server can be started with:
+
+~~~sh
+aet --root /absolute/path/to/repository mcp
+~~~
+
+It exposes task, policy, evidence, and recorded test information. It does not execute arbitrary commands.
+
+## Local state and privacy
+
+Project state and browser screenshots are written to .aet/, which is ignored by the supplied .gitignore template. AET does not send them anywhere. Review these artifacts before sharing them; command output redaction is best-effort. See [docs/SECURITY.md](docs/SECURITY.md).
+
+## Development
+
+~~~sh
+python -m pip install -e ".[dev]"
+python -m unittest discover -s tests -v
+ruff check src tests
+~~~
+
+CI runs the unittest suite and Ruff lint on Python 3.11.
+
+## Current release limitations
+
+This is the first usable core, not the full ambitious testing platform. It does not yet implement property-based generators, coverage-guided fuzzing, differential/metamorphic test orchestration, mutation testing, deterministic concurrency exploration, a complete security scanner, or agent-specific visual interaction replay. Its policy does not replace OS sandboxing and cannot reason about every shell side effect. Adapter hooks must be installed and tested in each host version. See the security and integration notes before enabling hooks on important repositories.
