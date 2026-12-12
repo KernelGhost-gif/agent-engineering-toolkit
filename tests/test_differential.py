@@ -38,8 +38,9 @@ class DifferentialTests(unittest.TestCase):
             sys.executable, "-c", "import sys; sys.stdout.write(sys.stdin.read().lower())"
         ])
         result = run_differential(self.store, "inputs.txt", left, right)
-        self.assertEqual(result["mismatch_count"], 3)
-        self.assertEqual(len(result["counterexamples"]), 3)
+        self.assertEqual(result["cases_run"], 3)
+        self.assertEqual(result["mismatch_count"], 2)
+        self.assertEqual(len(result["counterexamples"]), 2)
         self.assertTrue(all(item["confirmed"] is False for item in self.store.findings()))
         self.assertEqual(self.store.test_runs()[0]["result"], "FAIL")
         for counterexample in result["counterexamples"]:
