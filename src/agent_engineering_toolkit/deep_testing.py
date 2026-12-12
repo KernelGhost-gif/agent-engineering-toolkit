@@ -198,8 +198,8 @@ def run_differential(
         raise ValueError("max_cases must be between 1 and 10000.")
     if not 1 <= timeout_seconds <= 60:
         raise ValueError("Per-command timeout must be between 1 and 60 seconds.")
-    left = shlex.split(left_command)
-    right = shlex.split(right_command)
+    left = shlex.split(left_command, posix=(os.name != "nt"))
+    right = shlex.split(right_command, posix=(os.name != "nt"))
     if not left or not right:
         raise ValueError("Both differential commands must contain an executable.")
     inputs = _inside_root(store.root, inputs_value)
@@ -255,6 +255,8 @@ def run_differential(
                     "timed_out": lhs["timed_out"],
                     "stdout": _redact(lhs["stdout"]),
                     "stderr": _redact(lhs["stderr"]),
+                    "stderr_bytes": lhs["stderr_bytes"],
+                    "stderr_sha256": lhs["stderr_sha256"],
                     "stdout_bytes": lhs["stdout_bytes"],
                     "stdout_sha256": lhs["stdout_sha256"],
                 },
@@ -264,6 +266,8 @@ def run_differential(
                     "timed_out": rhs["timed_out"],
                     "stdout": _redact(rhs["stdout"]),
                     "stderr": _redact(rhs["stderr"]),
+                    "stderr_bytes": rhs["stderr_bytes"],
+                    "stderr_sha256": rhs["stderr_sha256"],
                     "stdout_bytes": rhs["stdout_bytes"],
                     "stdout_sha256": rhs["stdout_sha256"],
                 },
@@ -296,7 +300,7 @@ def run_differential(
     if compare_stderr:
         invocation.append("--compare-stderr")
     execution = {
-        "exit_code": 1 if mismatch_count or timeout_count else 0,
+        "exit_code": 1 if mismatch_count or timeout_count or nonzero_run_count else 0,
         "timed_out": timeout_count > 0,
         "duration_seconds": round(elapsed, 3),
         "stdout": (
@@ -353,10 +357,11 @@ def run_differential(
         "counterexamples": counterexamples,
         "exit_code": execution["exit_code"],
         "timed_out": execution["timed_out"],
-        "comparison": "process exit code and full stdout SHA-256 plus byte count",
+        "comparison": "process exit code and full stdout SHA-256 plus byte count"
+        + (" and stderr SHA-256 plus byte count" if compare_stderr else ""),
         "limitations": [
             "Differential agreement does not prove either implementation is correct.",
-            "Matching non-zero exits can represent identical failures, not successful behavior.",
+            "Matching non-zero exits can represent identical failures, not successful behavior; the aggregate run is marked FAIL.",
             "A mismatch remains untriaged until reproduced, minimized, and understood.",
             "At most 100 counterexample artifacts are retained per run.",
             "Commands are user-supplied and run locally; use isolated, non-production targets.",

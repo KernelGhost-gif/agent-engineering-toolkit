@@ -43,7 +43,7 @@ The corpus is a line-oriented binary input file inside the repository and at mos
 
 By default, AET compares exit codes and complete stdout using SHA-256 digests and byte counts while retaining bounded output excerpts. Add --compare-stderr to include stderr. The full-stream digest avoids false matches when only the retained output tails are identical.
 
-Mismatching inputs and bounded command output are saved under .aet/differential/. At most 100 counterexample artifacts are retained per run; the report still records the total mismatch count. Mismatches are UNTRIAGED, not automatically confirmed defects. Equal non-zero exits can still represent identical failures, so inspect the non-zero child-run count. Differential agreement does not prove correctness. Choose an independent reference implementation and meaningful corpus, then reproduce and minimize mismatches before assigning a root cause.
+Mismatching inputs and bounded command output are saved under .aet/differential/. At most 100 counterexample artifacts are retained per run; the report still records the total mismatch count. Mismatches are UNTRIAGED, not automatically confirmed defects. Any non-zero child exit marks the aggregate differential run FAIL, even when both programs fail identically. Differential agreement does not prove correctness. Choose an independent reference implementation and meaningful corpus, then reproduce and minimize mismatches before assigning a root cause.
 
 ## Recorded command runner
 

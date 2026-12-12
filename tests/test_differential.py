@@ -46,6 +46,16 @@ class DifferentialTests(unittest.TestCase):
         for counterexample in result["counterexamples"]:
             self.assertTrue((self.root / counterexample["artifact"]).is_file())
 
+    def test_matching_nonzero_exits_are_not_reported_as_pass(self) -> None:
+        command = shlex.join([
+            sys.executable, "-c", "import sys; sys.stderr.write('same failure'); raise SystemExit(4)"
+        ])
+        result = run_differential(self.store, "inputs.txt", command, command)
+        self.assertEqual(result["mismatch_count"], 0)
+        self.assertEqual(result["nonzero_child_runs"], 6)
+        self.assertEqual(result["exit_code"], 1)
+        self.assertEqual(self.store.test_runs()[0]["result"], "FAIL")
+
     def test_empty_corpus_is_not_recorded_as_a_success(self) -> None:
         (self.root / "empty.txt").write_bytes(b"")
         command = shlex.join([sys.executable, "-c", "pass"])
