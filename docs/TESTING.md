@@ -52,3 +52,22 @@ Mismatching inputs and bounded command output are saved under .aet/differential/
 The runner executes argv without a shell, keeps bounded output excerpts, and records full-stream digests and byte counts, timeout state, exit code, environment, duration, and evidence IDs. It kills the process group on timeout on POSIX. On Windows it kills the launched process; termination of all descendants is not guaranteed by this initial implementation.
 
 Tests and fuzz targets can modify files, use networks, or affect external services. Run them against disposable fixtures and isolated test environments. AET is not a sandbox.
+
+
+## Mutation testing
+
+AET supports a bounded first-order Python AST mutation model:
+
+    aet mutation run --source src/calculator.py \
+      --test-command "python -m unittest discover -s tests -v" \
+      --max-mutants 30 --timeout 60 --max-duration 600
+
+The baseline suite must pass before any mutant is executed. AET creates an isolated project snapshot and a fresh copy for each mutant, then applies one supported operator substitution (arithmetic, comparison, or boolean operators). Each run is recorded as test evidence. Unified patches, run IDs, test excerpts, and summary JSON are saved under .aet/mutation-runs/.
+
+- KILLED: the configured test process exited non-zero.
+- SURVIVED: the configured test process exited zero; this may indicate a test gap or an equivalent mutation.
+- TIMED_OUT: the configured test process exceeded its limit; it is not counted as killed or survived.
+
+The mutation score is killed / (killed + survived) for completed mutants only. Timed-out mutants are excluded from the denominator and remain visible in the report. The overall --max-duration wall-clock budget bounds the campaign; unstarted mutants are counted separately. Use --strict to make the CLI exit non-zero when any mutant survives, times out, or remains unexecuted because the budget expired.
+
+This is not a full mutation-testing framework. The first version mutates a limited set of Python AST operators, uses ast.unparse (so comments/formatting in mutated copies are not preserved), and does not detect equivalent mutants. A non-zero test result is treated as killed even if the failure was caused by import/setup errors, so inspect the recorded output. The pristine snapshot is separate from the baseline test workspace, temporary workspaces are removed after use, and the snapshot is deleted after the campaign. Common version-control, virtual-environment, cache, build, and AET directories are excluded; the project is limited to 50 MiB/20,000 copied files. Test commands can still make network or external-service calls; use isolated fixtures and test credentials.

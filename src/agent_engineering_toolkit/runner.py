@@ -18,6 +18,7 @@ def run_command(
     timeout_seconds: int,
     output_limit: int = 12000,
     input_data: bytes | None = None,
+    env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     if not argv or not all(isinstance(part, str) for part in argv):
         raise ValueError("Command must be a non-empty argument vector of strings.")
@@ -62,6 +63,7 @@ def run_command(
             stderr=subprocess.PIPE,
             shell=False,
             bufsize=0,
+            env=env,
             **options,
         )
     except OSError as error:

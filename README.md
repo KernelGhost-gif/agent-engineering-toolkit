@@ -14,6 +14,7 @@ AET is intentionally not a universal agent sandbox. It can deny operations only 
 - **Evidence and claims:** OBSERVED, TESTED, DOCUMENTED, INFERRED, HYPOTHESIS, UNKNOWN, and CONTRADICTED classifications. Report checks require provenance appropriate to the class.
 - **Recorded test runner:** executes an explicit argument vector without a shell, records actual exit code, timeout, environment, duration, bounded/redacted output, and full-stream digests.
 - **Property-based checks:** Hypothesis-backed generated invariants run in CI.
+- **Mutation testing:** bounded AST operator mutations run in isolated project copies; patches, test-run evidence, and surviving mutants are recorded locally.
 - **Coverage-guided fuzzing:** optional Atheris runner stores bounded campaign artifacts and reports locally.
 - **Differential testing:** compares two commands against identical corpus inputs and preserves reproducible mismatch artifacts.
 - **Browser QA:** optional Playwright inspection at multiple viewports, screenshots, document overflow, accessible names, form labels, image alt/load checks, console exceptions, failed requests, and HTTP errors.
@@ -80,6 +81,18 @@ aet report --strict
 ~~~
 
 The report returns a non-zero exit status when a recorded claim is not eligible for verified reporting. It does not certify that the claim is semantically true.
+
+## Mutation testing
+
+AET can apply bounded AST operator mutations to selected Python files. It runs the supplied test command once against an unchanged snapshot first; if the baseline fails or times out, no mutation score is produced.
+
+~~~sh
+aet mutation run --source src/calculator.py \
+  --test-command "python -m unittest discover -s tests -v" \
+  --max-mutants 30 --timeout 60 --max-duration 600
+~~~
+
+Mutation patches and the run report are saved under `.aet/mutation-runs/`. A non-zero test exit marks a mutant KILLED; a zero exit marks it SURVIVED; timeouts are reported separately and excluded from the score. Surviving mutants can be equivalent or outside tested behavior, so they are untriaged. Use `--strict` to return a non-zero status when survivors, timed-out mutants, or unexecuted mutants remain because the time budget expired. The runner is limited to Python AST operators and small repositories; the overall wall-clock budget stops additional mutants when exhausted. Tests execute in disposable copies but can still contact external services.
 
 ## Deeper testing
 

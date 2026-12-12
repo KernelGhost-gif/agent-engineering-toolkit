@@ -18,6 +18,7 @@ from .deep_testing import run_differential, run_fuzz
 from .evidence import write_report
 from .hooks import run_hook
 from .models import ClaimClass, ClaimRecord, EvidenceRecord, TaskContract, utc_now
+from .mutation import run_mutation
 from .policy import PolicyEngine
 from .runner import run_command
 from .store import StateStore
@@ -148,6 +149,16 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument("--max-cases", type=int, default=100)
     compare.add_argument("--timeout", type=int, default=5)
     compare.add_argument("--compare-stderr", action="store_true")
+
+    mutation = commands.add_parser("mutation", help="Run bounded AST mutation testing in an isolated project copy.")
+    mutation_commands = mutation.add_subparsers(dest="mutation_command", required=True)
+    mutation_run = mutation_commands.add_parser("run")
+    mutation_run.add_argument("--source", action="append", required=True, dest="sources")
+    mutation_run.add_argument("--test-command", required=True, help="Test command string; parsed into argv without a shell.")
+    mutation_run.add_argument("--max-mutants", type=int, default=30)
+    mutation_run.add_argument("--timeout", type=int, default=60)
+    mutation_run.add_argument("--max-duration", type=int, default=600)
+    mutation_run.add_argument("--strict", action="store_true", help="Exit non-zero when any mutant survives or times out.")
 
     commands.add_parser("mcp", help="Run the local MCP server over stdio.")
     return parser
@@ -306,6 +317,22 @@ def _test_run(args: argparse.Namespace) -> int:
     return 0 if outcome == "PASS" else 1
 
 
+def _mutation(args: argparse.Namespace) -> int:
+    test_command = shlex.split(args.test_command, posix=(sys.platform != "win32"))
+    result = run_mutation(
+        _store(args), args.sources, test_command, args.max_mutants, args.timeout,
+        args.max_duration,
+    )
+    _print_json(result)
+    if not result["baseline_passed"]:
+        return 1
+    if args.strict and (
+        result["survived"] > 0 or result["timed_out"] > 0 or result.get("budget_exhausted", False)
+    ):
+        return 1
+    return 0
+
+
 def _fuzz(args: argparse.Namespace) -> int:
     result = run_fuzz(_store(args), args.target, args.duration, args.max_input_len)
     _print_json(result)
@@ -378,6 +405,8 @@ def main(argv: list[str] | None = None) -> int:
             return _test_run(args)
         if args.command == "visual":
             return _visual(args)
+        if args.command == "mutation" and args.mutation_command == "run":
+            return _mutation(args)
         if args.command == "fuzz" and args.fuzz_command == "run":
             return _fuzz(args)
         if args.command == "differential" and args.differential_command == "compare":

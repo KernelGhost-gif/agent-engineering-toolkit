@@ -63,6 +63,18 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(left["stdout"], right["stdout"])
         self.assertNotEqual(left["stdout_sha256"], right["stdout_sha256"])
 
+    def test_child_environment_is_passed(self) -> None:
+        import os
+
+        env = os.environ.copy()
+        env["AET_RUNNER_SENTINEL"] = "mutation-workspace"
+        result = run_command(
+            [sys.executable, "-c", "import os; print(os.environ['AET_RUNNER_SENTINEL'])"],
+            Path.cwd(), timeout_seconds=5, env=env,
+        )
+        self.assertEqual(result["exit_code"], 0)
+        self.assertIn("mutation-workspace", result["stdout"])
+
     def test_stdin_is_forwarded(self) -> None:
         result = run_command(
             [sys.executable, "-c", "import sys; sys.stdout.write(sys.stdin.read())"],
