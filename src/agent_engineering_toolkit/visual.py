@@ -186,9 +186,11 @@ def inspect_url(
     if parsed_url.username is not None or parsed_url.password is not None:
         raise ValueError("Visual inspection URLs must not contain embedded credentials.")
     try:
-        parsed_url.port
+        port = parsed_url.port
     except ValueError as error:
         raise ValueError(f"Invalid URL port: {error}") from error
+    if port is not None and not 0 <= port <= 65535:
+        raise ValueError("URL port must be between 0 and 65535.")
     if not hostname or parsed_url.scheme not in {"http", "https"}:
         raise ValueError("Visual inspection accepts only valid HTTP or HTTPS URLs.")
     if parsed_url.scheme == "http" and hostname.lower() not in {"127.0.0.1", "localhost", "::1"}:

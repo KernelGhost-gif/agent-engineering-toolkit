@@ -90,5 +90,10 @@ class VisualInspectionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 inspect_url(Path(directory), "https://user:password@example.test/", [], "chromium", 1000)
 
+    def test_invalid_port_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(ValueError):
+                inspect_url(Path(directory), "http://localhost:99999/", [], "chromium", 1000)
+
 if __name__ == "__main__":
     unittest.main()
