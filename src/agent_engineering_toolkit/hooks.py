@@ -11,41 +11,39 @@ from typing import Any
 from .policy import PolicyEngine
 from .store import StateStore
 
-_PATH_KEYS = ("file_path", "path", "target", "destination", "filename", "file")
+_PATH_KEYS = {"file_path", "path", "target", "destination", "filename", "file"}
 _READ_TOOLS = {"read", "read_file", "grep", "glob", "list", "search", "find", "view_file"}
 _WRITE_WORDS = ("write", "edit", "create", "delete", "remove", "move", "rename", "patch")
 _COMMAND_TOOLS = {"bash", "shell", "run_command", "exec_command", "terminal", "command"}
-_DESTRUCTIVE = re.compile(
-    r"\b(?:(?:sudo\s+)?rm\s+-rf?\b|git\s+reset\s+--hard\b|git\s+clean\s+-[a-z]*f\b|"
-    r"git\s+(?:checkout|restore)\s+--(?:\s|$)|mkfs|diskpart)\b",
-    re.IGNORECASE,
-)
 _PATCH_PATH = re.compile(r"^\*\*\*\s+(?:Update|Add|Delete) File:\s*(.+?)\s*$", re.MULTILINE)
 
 
-def _first_path(tool_input: dict[str, Any]) -> str | None:
-    for key in _PATH_KEYS:
-        value = tool_input.get(key)
-        if isinstance(value, str) and value.strip():
-            return value
-    for value in tool_input.values():
-        if isinstance(value, list) and value and isinstance(value[0], dict):
-            for key in _PATH_KEYS:
-                candidate = value[0].get(key)
-                if isinstance(candidate, str) and candidate.strip():
-                    return candidate
-    patch = tool_input.get("command")
-    if isinstance(patch, str):
-        match = _PATCH_PATH.search(patch)
-        if match:
-            return match.group(1)
-    return None
+def _all_paths(tool_input: dict[str, Any]) -> list[str]:
+    """Collect every explicitly named path, including paths in nested multi-file payloads."""
+    paths: list[str] = []
+
+    def visit(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, nested in value.items():
+                if key in _PATH_KEYS and isinstance(nested, str) and nested.strip():
+                    paths.append(nested)
+                elif isinstance(nested, (dict, list)):
+                    visit(nested)
+                elif key == "command" and isinstance(nested, str):
+                    paths.extend(_PATCH_PATH.findall(nested))
+        elif isinstance(value, list):
+            for nested in value:
+                visit(nested)
+
+    visit(tool_input)
+    return list(dict.fromkeys(paths))
 
 
 def classify_tool(tool_name: str, tool_input: dict[str, Any]) -> tuple[str, str | None, str | None]:
     name = tool_name.lower()
     command = tool_input.get("command") if isinstance(tool_input.get("command"), str) else None
-    target = _first_path(tool_input)
+    paths = _all_paths(tool_input)
+    target = paths[0] if paths else None
     if name in _COMMAND_TOOLS or "terminal" in name or name.endswith("bash"):
         return "execute", target, command
     if name in _READ_TOOLS or any(word in name for word in ("read_file", "search", "grep", "glob")):
@@ -91,18 +89,24 @@ def run_hook(provider: str) -> int:
         root = Path(event.get("cwd") or event.get("workspace_path") or ".").resolve()
         store = StateStore(root)
         operation, target, command = classify_tool(tool_name, tool_input)
+        targets = _all_paths(tool_input)
+        if operation == "execute" and not targets:
+            targets = [None]
+        elif not targets:
+            targets = [target]
+
         contract = store.load_contract()
-        targets = [target] if target else []
-        if operation == "edit" and isinstance(command, str):
-            targets = _PATCH_PATH.findall(command) or targets
         decisions = [
-            PolicyEngine(root, contract).evaluate(operation, item, command)
-            for item in (targets or [None])
+            PolicyEngine(root, contract).evaluate(
+                operation, item, command if operation == "execute" else None
+            )
+            for item in targets
         ]
         decision = next((item for item in decisions if not item.allowed), decisions[0])
         record = decision.to_dict()
         record.update({
-            "provider": provider, "tool_name": tool_name,
+            "provider": provider,
+            "tool_name": tool_name,
             "session_id": event.get("session_id") or event.get("conversationId"),
             "event_name": event.get("hook_event_name") or event.get("hookEventName") or "PreToolUse",
             "targets_checked": targets,
@@ -110,6 +114,7 @@ def run_hook(provider: str) -> int:
         store.add_event(record)
         context = (
             f"Agent Engineering Toolkit: {decision.classification.value}. {decision.reason} "
+            f"Checked {len([target for target in targets if target])} path(s). "
             "Keep the active task contract authoritative."
         )
         json.dump(_provider_payload(provider, not decision.allowed, decision.reason, context), sys.stdout)

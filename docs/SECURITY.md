@@ -21,7 +21,7 @@ The dashboard binds to loopback only and is read-only. It does not provide authe
 
 ## Execution safety
 
-aet test run executes the exact argument vector supplied after --, with shell=False, in the selected repository root. It applies a timeout and records the exit code. The command itself can still modify files, contact networks, or change external services. Run tests in a disposable or sandboxed environment when side effects are possible.
+aet test run executes the exact argument vector supplied after --, with shell=False, in the selected repository root. It applies a timeout and records the exit code. The command itself can still modify files, contact networks, or change external services. Run tests in a disposable or sandboxed environment when side effects are possible. The differential runner launches two supplied executables with identical corpus lines on stdin; each can still have arbitrary side effects. The Atheris runner executes a repository-local Python target and may write crash artifacts. Use trusted harnesses and isolated data.
 
 The visual inspector launches a real browser against the explicitly supplied URL. Localhost and HTTPS are accepted. The browser may load network resources from the page. Use a test environment and test accounts; do not point it at production workflows or pages that trigger side effects. The inspector does not click buttons or submit forms.
 

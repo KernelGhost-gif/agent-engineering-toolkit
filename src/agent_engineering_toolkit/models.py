@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -57,16 +56,31 @@ class TaskContract:
             raise ValueError("The task objective must not be empty.")
         if self.schema_version != 1:
             raise ValueError(f"Unsupported task contract schema: {self.schema_version}")
-        for field_name in (
-            "requirements", "acceptance_criteria", "required_paths", "allowed_paths",
-            "prohibited_paths", "dependencies", "outstanding_work", "verified_findings",
-            "unresolved_questions", "completion_conditions",
-        ):
+        text_fields = (
+            "requirements", "acceptance_criteria", "dependencies", "outstanding_work",
+            "verified_findings", "unresolved_questions", "completion_conditions",
+        )
+        for field_name in text_fields:
             values = getattr(self, field_name)
             if not isinstance(values, list) or any(
                 not isinstance(value, str) or not value.strip() for value in values
             ):
                 raise ValueError(f"{field_name} must be a list of non-empty strings.")
+
+        for field_name in ("required_paths", "allowed_paths", "prohibited_paths"):
+            values = getattr(self, field_name)
+            if not isinstance(values, list) or any(
+                not isinstance(value, str) or not value.strip() for value in values
+            ):
+                raise ValueError(f"{field_name} must be a list of non-empty relative paths.")
+            for value in values:
+                normalized = value.replace("\\", "/")
+                parts = normalized.split("/")
+                is_drive_path = len(normalized) >= 2 and normalized[1] == ":" and normalized[0].isalpha()
+                if normalized.startswith("/") or is_drive_path or ".." in parts:
+                    raise ValueError(
+                        f"{field_name} entries must stay within the repository: {value!r}"
+                    )
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -158,5 +172,11 @@ class ClaimRecord:
 
 
 def normalize_repo_path(value: str) -> str:
-    """Normalize a path for display and policy matching without resolving it on disk."""
-    return Path(value.replace("\\", "/")).as_posix().lstrip("./") or "."
+    """Normalize separators and redundant dot segments without stripping dotfile prefixes."""
+    normalized = value.replace("\\", "/")
+    absolute = normalized.startswith("/")
+    parts = [part for part in normalized.split("/") if part not in {"", "."}]
+    if not parts:
+        return "/" if absolute else "."
+    prefix = "/" if absolute else ""
+    return prefix + "/".join(parts)

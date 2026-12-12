@@ -26,6 +26,7 @@ class DefectivePageHandler(BaseHTTPRequestHandler):
     <button></button>
     <input type="text">
     <img src="/missing-image.png">
+    <p style="color: rgb(220, 220, 220)">Low contrast sample text</p>
   </main>
 </body>
 </html>"""
@@ -43,8 +44,8 @@ class DefectivePageHandler(BaseHTTPRequestHandler):
         return
 
 
-@unittest.skipIf(sync_playwright is None, "Playwright is not installed")
 class VisualInspectionTests(unittest.TestCase):
+    @unittest.skipIf(sync_playwright is None, "Playwright is not installed")
     def test_real_browser_detects_seeded_visual_and_accessibility_defects(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -60,24 +61,34 @@ class VisualInspectionTests(unittest.TestCase):
                     "chromium",
                     timeout_ms=10000,
                 )
+                self.assertTrue(result["navigation_succeeded"])
+                self.assertEqual(len(result["viewports"]), 2)
+                kinds = {finding["kind"] for finding in result["findings"]}
+                self.assertIn("horizontal-overflow", kinds)
+                self.assertIn("missing-accessible-name", kinds)
+                self.assertIn("form-control-unlabelled", kinds)
+                self.assertIn("image-alt-missing", kinds)
+                self.assertIn("image-load-failure", kinds)
+                self.assertIn("low-contrast", kinds)
+                for viewport in result["viewports"]:
+                    screenshot = root / viewport["screenshot"]
+                    self.assertTrue(screenshot.is_file())
+                    self.assertGreater(screenshot.stat().st_size, 0)
             finally:
                 server.shutdown()
                 server.server_close()
                 thread.join(timeout=3)
 
-        self.assertTrue(result["navigation_succeeded"])
-        self.assertEqual(len(result["viewports"]), 2)
-        kinds = {finding["kind"] for finding in result["findings"]}
-        self.assertIn("horizontal-overflow", kinds)
-        self.assertIn("missing-accessible-name", kinds)
-        self.assertIn("form-control-unlabelled", kinds)
-        self.assertIn("image-alt-missing", kinds)
-        self.assertIn("image-load-failure", kinds)
-        for viewport in result["viewports"]:
-            screenshot = root / viewport["screenshot"]
-            self.assertTrue(screenshot.is_file())
-            self.assertGreater(screenshot.stat().st_size, 0)
 
+    def test_plain_http_hostname_prefix_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(ValueError):
+                inspect_url(Path(directory), "http://127.0.0.1.attacker.invalid/", [], "chromium", 1000)
+
+    def test_embedded_credentials_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(ValueError):
+                inspect_url(Path(directory), "https://user:password@example.test/", [], "chromium", 1000)
 
 if __name__ == "__main__":
     unittest.main()

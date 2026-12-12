@@ -71,6 +71,20 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(result.allowed)
         self.assertEqual(result.classification.value, "BLOCKED")
 
+    def test_dotfile_and_plain_directory_are_not_conflated(self) -> None:
+        contract = TaskContract(
+            objective="Keep secrets protected",
+            allowed_paths=["env"],
+            prohibited_paths=[".env"],
+        )
+        engine = PolicyEngine(self.root, contract)
+        self.assertEqual(engine.evaluate("edit", ".env").classification.value, "BLOCKED")
+        self.assertEqual(engine.evaluate("edit", "env").classification.value, "SUPPORTING")
+
+    def test_contract_rejects_parent_path_patterns(self) -> None:
+        with self.assertRaises(ValueError):
+            TaskContract(objective="Unsafe path", allowed_paths=["src", "../outside"]).validate()
+
 
 class EvidenceTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -215,6 +229,14 @@ class AdapterTests(unittest.TestCase):
             server = MCPServer(store)
             result = server.call("get_task_contract", {})
             self.assertEqual(result["objective"], "Inspect MCP")
+
+    def test_nested_multi_file_tool_checks_every_target(self) -> None:
+        from agent_engineering_toolkit.hooks import _all_paths
+
+        paths = _all_paths({
+            "files": [{"path": "src/first.py"}, {"file_path": "docs/second.md"}]
+        })
+        self.assertEqual(paths, ["src/first.py", "docs/second.md"])
 
 
 if __name__ == "__main__":

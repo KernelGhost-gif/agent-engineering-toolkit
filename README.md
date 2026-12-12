@@ -12,7 +12,10 @@ AET is intentionally not a universal agent sandbox. It can deny operations only 
 - **Scope policy:** REQUIRED, SUPPORTING, OPTIONAL, DISTRACTION, and BLOCKED classifications. Read-only investigation outside the allowlist remains possible. Strict mode denies out-of-scope structured writes.
 - **Durable local state:** SQLite with versioned schema plus readable JSON/JSONL exports under .aet/.
 - **Evidence and claims:** OBSERVED, TESTED, DOCUMENTED, INFERRED, HYPOTHESIS, UNKNOWN, and CONTRADICTED classifications. Report checks require provenance appropriate to the class.
-- **Recorded test runner:** executes an explicit argument vector without a shell, records actual exit code, timeout, environment, duration, and bounded/redacted output.
+- **Recorded test runner:** executes an explicit argument vector without a shell, records actual exit code, timeout, environment, duration, bounded/redacted output, and full-stream digests.
+- **Property-based checks:** Hypothesis-backed generated invariants run in CI.
+- **Coverage-guided fuzzing:** optional Atheris runner stores bounded campaign artifacts and reports locally.
+- **Differential testing:** compares two commands against identical corpus inputs and preserves reproducible mismatch artifacts.
 - **Browser QA:** optional Playwright inspection at multiple viewports, screenshots, document overflow, accessible names, form labels, image alt/load checks, console exceptions, failed requests, and HTTP errors.
 - **Read-only dashboard:** a self-hosted loopback web panel derived from recorded project state.
 - **Agent connectivity:** Codex, Claude Code, and Antigravity pre-tool hook templates, plus a small stdio MCP server.
@@ -78,6 +81,33 @@ aet report --strict
 
 The report returns a non-zero exit status when a recorded claim is not eligible for verified reporting. It does not certify that the claim is semantically true.
 
+## Deeper testing
+
+Install the development extra to run AET's Hypothesis property tests:
+
+~~~sh
+python -m pip install -e ".[dev]"
+python -m unittest discover -s tests -v
+~~~
+
+Install Atheris and fuzz a repository-local target with a hard time/input budget:
+
+~~~sh
+python -m pip install -e ".[fuzz]"
+aet fuzz run --target examples/fuzz_json_target.py --duration 30 --max-input-len 4096
+~~~
+
+Compare two implementations on the same line-oriented corpus:
+
+~~~sh
+aet differential compare --inputs tests/corpus.txt \
+  --left-command "python reference.py" \
+  --right-command "python candidate.py" \
+  --max-cases 200 --timeout 5
+~~~
+
+Differential mismatches and artifacts are saved under `.aet/differential/`; they remain untriaged until reproduced and minimized. Agreement is not proof of correctness. See [docs/TESTING.md](docs/TESTING.md).
+
 ## Browser inspection
 
 Install the optional browser dependency and Chromium:
@@ -94,7 +124,7 @@ aet visual inspect --url http://127.0.0.1:3000 \
   --viewport 390x844 --viewport 768x1024 --viewport 1440x900
 ~~~
 
-AET captures screenshots and a machine-readable report under .aet/visual-runs/. It does not click controls or submit forms because those actions may change application data. The initial visual analyzer does not replace axe-core, manual keyboard/screen-reader testing, contrast measurement, or human visual review. Source-file localization is reported unavailable unless the app supplies source maps or instrumentation.
+AET captures screenshots and a machine-readable report under .aet/visual-runs/. It does not click controls or submit forms because those actions may change application data. The visual analyzer reports basic WCAG AA text-contrast thresholds alongside DOM and network findings. It is not a complete axe-core, keyboard, screen-reader, or human visual review. Source-file localization is reported unavailable unless the app supplies source maps or instrumentation.
 
 ## Dashboard
 
@@ -136,4 +166,4 @@ CI runs Ruff, the unittest suite, and a package wheel build on Python 3.11–3.1
 
 ## Current release limitations
 
-This is the first usable core, not the full ambitious testing platform. It does not yet implement property-based generators, coverage-guided fuzzing, differential/metamorphic test orchestration, mutation testing, deterministic concurrency exploration, a complete security scanner, or agent-specific visual interaction replay. Its policy does not replace OS sandboxing and cannot reason about every shell side effect. Adapter hooks must be installed and tested in each host version. See the security and integration notes before enabling hooks on important repositories.
+This is an initial usable core, not a universal agent sandbox. It includes Hypothesis property checks, optional Atheris fuzzing, and bounded differential comparison. It does not yet implement mutation-testing orchestration, automatic metamorphic-relation generation, deterministic concurrency exploration, a complete security scanner, or agent-specific visual interaction replay. Its policy does not replace OS sandboxing and cannot reason about every shell side effect. Adapter hooks must be installed and tested in each host version. See the security and integration notes before enabling hooks on important repositories.

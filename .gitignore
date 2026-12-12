@@ -12,3 +12,5 @@ htmlcov/
 .aet/
 playwright-report/
 test-results/
+
+.hypothesis/

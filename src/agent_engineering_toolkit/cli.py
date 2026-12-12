@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from . import __version__
 from .dashboard import serve_dashboard
+from .deep_testing import run_differential, run_fuzz
 from .evidence import write_report
 from .hooks import run_hook
 from .models import ClaimClass, ClaimRecord, EvidenceRecord, TaskContract, utc_now
@@ -131,6 +132,23 @@ def build_parser() -> argparse.ArgumentParser:
     dashboard.add_argument("--host", default="127.0.0.1")
     dashboard.add_argument("--port", type=int, default=8765)
 
+    fuzz = commands.add_parser("fuzz", help="Run bounded coverage-guided fuzzing with Atheris.")
+    fuzz_commands = fuzz.add_subparsers(dest="fuzz_command", required=True)
+    fuzz_run = fuzz_commands.add_parser("run")
+    fuzz_run.add_argument("--target", required=True, help="A Python Atheris target inside this repository.")
+    fuzz_run.add_argument("--duration", type=int, default=30)
+    fuzz_run.add_argument("--max-input-len", type=int, default=4096)
+
+    differential = commands.add_parser("differential", help="Compare two executables against identical input lines.")
+    differential_commands = differential.add_subparsers(dest="differential_command", required=True)
+    compare = differential_commands.add_parser("compare")
+    compare.add_argument("--inputs", required=True, help="Line-oriented corpus file inside this repository.")
+    compare.add_argument("--left-command", required=True, help="Reference executable and arguments.")
+    compare.add_argument("--right-command", required=True, help="Candidate executable and arguments.")
+    compare.add_argument("--max-cases", type=int, default=100)
+    compare.add_argument("--timeout", type=int, default=5)
+    compare.add_argument("--compare-stderr", action="store_true")
+
     commands.add_parser("mcp", help="Run the local MCP server over stdio.")
     return parser
 
@@ -233,6 +251,10 @@ def _test_profile(args: argparse.Namespace) -> int:
             name: bool(shutil.which(name))
             for name in ("pytest", "ruff", "mypy", "coverage", "cargo", "go", "npm", "npx", "semgrep", "bandit")
         },
+        "available_python_modules": {
+            name: __import__("importlib.util", fromlist=["find_spec"]).find_spec(name) is not None
+            for name in ("hypothesis", "atheris", "playwright")
+        },
         "note": "Detection only. No test or scanner was executed by this command.",
     }
     _print_json(profile)
@@ -269,7 +291,9 @@ def _test_run(args: argparse.Namespace) -> int:
         "environment": {"platform": platform.platform(), "python": platform.python_version()},
         "exit_code": exit_code, "timed_out": timed_out,
         "duration_seconds": run["duration_seconds"],
-        "stdout": stdout, "stderr": stderr, "error": run["error"], "result": outcome,
+        "stdout": stdout, "stderr": stderr, "error": redact(run["error"] or ""), "result": outcome,
+        "stdout_bytes": run["stdout_bytes"], "stderr_bytes": run["stderr_bytes"],
+        "stdout_sha256": run["stdout_sha256"], "stderr_sha256": run["stderr_sha256"],
         "evidence_id": evidence.evidence_id,
     }
     store.add_evidence(evidence)
@@ -280,6 +304,21 @@ def _test_run(args: argparse.Namespace) -> int:
     if run["error"]:
         print(run["error"], file=sys.stderr)
     return 0 if outcome == "PASS" else 1
+
+
+def _fuzz(args: argparse.Namespace) -> int:
+    result = run_fuzz(_store(args), args.target, args.duration, args.max_input_len)
+    _print_json(result)
+    return 0 if result["exit_code"] == 0 and not result["timed_out"] else 1
+
+
+def _differential(args: argparse.Namespace) -> int:
+    result = run_differential(
+        _store(args), args.inputs, args.left_command, args.right_command,
+        args.max_cases, args.timeout, args.compare_stderr,
+    )
+    _print_json(result)
+    return 0 if result["exit_code"] == 0 and not result["timed_out"] else 1
 
 
 def _visual(args: argparse.Namespace) -> int:
@@ -339,6 +378,10 @@ def main(argv: list[str] | None = None) -> int:
             return _test_run(args)
         if args.command == "visual":
             return _visual(args)
+        if args.command == "fuzz" and args.fuzz_command == "run":
+            return _fuzz(args)
+        if args.command == "differential" and args.differential_command == "compare":
+            return _differential(args)
         if args.command == "hook":
             return run_hook(args.provider)
         if args.command == "report":

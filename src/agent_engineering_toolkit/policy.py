@@ -108,10 +108,9 @@ class PolicyEngine:
                     "Read-only investigation is outside declared scope; keep it narrowly tied to root-cause analysis.",
                     normalized_operation, relative,
                 )
-            classification = OperationClass.DISTRACTION
-            allowed = not (self.contract.strict_scope and (is_write or normalized_operation == "unknown"))
+            allowed = not (self.contract.strict_scope and is_write)
             return PolicyDecision(
-                classification, allowed,
+                OperationClass.DISTRACTION, allowed,
                 f"Target '{relative}' is outside allowed_paths. Expand the contract deliberately if necessary.",
                 normalized_operation, relative,
             )

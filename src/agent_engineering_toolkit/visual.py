@@ -21,6 +21,25 @@ _AUDIT_SCRIPT = r"""
     const r = element.getBoundingClientRect();
     return s.display !== "none" && s.visibility !== "hidden" && r.width > 0 && r.height > 0;
   };
+  const selectorOf = (element) => {
+    const parts = [];
+    let current = element;
+    while (current && current !== document.body) {
+      let part = current.tagName.toLowerCase();
+      if (current.id) {
+        parts.unshift("#" + CSS.escape(current.id));
+        break;
+      }
+      const parent = current.parentElement;
+      if (parent) {
+        const siblings = Array.from(parent.children).filter(node => node.tagName === current.tagName);
+        if (siblings.length > 1) part += ":nth-of-type(" + (siblings.indexOf(current) + 1) + ")";
+      }
+      parts.unshift(part);
+      current = parent;
+    }
+    return "body > " + parts.join(" > ");
+  };
   const nameOf = (element) => (
     element.getAttribute("aria-label") ||
     element.getAttribute("aria-labelledby")?.split(/\s+/).map(id => document.getElementById(id)?.innerText || "").join(" ").trim() ||
@@ -40,7 +59,7 @@ _AUDIT_SCRIPT = r"""
   }
   for (const element of document.querySelectorAll("button, a, input, select, textarea, [role=button]")) {
     if (!visible(element)) continue;
-    const selector = element.id ? "#" + CSS.escape(element.id) : element.tagName.toLowerCase();
+    const selector = selectorOf(element);
     if (element.matches("button,[role=button],a") && !nameOf(element)) {
       findings.push({
         kind: "missing-accessible-name", severity: "HIGH",
@@ -72,7 +91,7 @@ _AUDIT_SCRIPT = r"""
     if (!image.hasAttribute("alt")) {
       findings.push({
         kind: "image-alt-missing", severity: "MEDIUM", title: "Image has no alt attribute",
-        selector: image.id ? "#" + CSS.escape(image.id) : "img",
+        selector: selectorOf(image),
         actual: "The img element has no alt attribute.", expected: "An appropriate alt attribute.",
         bounds: rect(image)
       });
@@ -83,6 +102,62 @@ _AUDIT_SCRIPT = r"""
         selector: image.currentSrc || image.src || "img",
         actual: "complete=" + image.complete + ", naturalWidth=" + image.naturalWidth,
         expected: "Image resource loads successfully.", bounds: rect(image)
+      });
+    }
+  }
+  const parseColor = (value) => {
+    const match = value.match(/rgba?\(([^)]+)\)/i);
+    if (!match) return null;
+    const parts = match[1].replace(/\//g, " ").split(/[\s,]+/).filter(Boolean);
+    if (parts.length < 3) return null;
+    const channel = (v) => v.endsWith("%") ? Math.max(0, Math.min(255, parseFloat(v) * 2.55)) : Math.max(0, Math.min(255, parseFloat(v)));
+    const alpha = parts[3] === undefined ? 1 : Math.max(0, Math.min(1, parseFloat(parts[3])));
+    return [channel(parts[0]), channel(parts[1]), channel(parts[2]), alpha];
+  };
+  const composite = (foreground, background) => {
+    const alpha = foreground[3];
+    return [
+      foreground[0] * alpha + background[0] * (1 - alpha),
+      foreground[1] * alpha + background[1] * (1 - alpha),
+      foreground[2] * alpha + background[2] * (1 - alpha),
+      1
+    ];
+  };
+  const luminance = (rgb) => {
+    const linear = rgb.slice(0, 3).map(v => {
+      const c = v / 255;
+      return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+  };
+  for (const element of document.querySelectorAll("body *")) {
+    if (!visible(element) || element.children.length > 0 || !element.textContent.trim()) continue;
+    const style = getComputedStyle(element);
+    const foreground = parseColor(style.color);
+    if (!foreground || foreground[3] === 0) continue;
+    let background = [255, 255, 255, 1];
+    const ancestry = [];
+    for (let node = element; node; node = node.parentElement) ancestry.push(node);
+    for (const node of ancestry.reverse()) {
+      const layer = parseColor(getComputedStyle(node).backgroundColor);
+      if (layer && layer[3] > 0) background = composite(layer, background);
+    }
+    const l1 = luminance(foreground);
+    const l2 = luminance(background);
+    const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    const fontSize = parseFloat(style.fontSize) || 16;
+    const fontWeight = Number.parseInt(style.fontWeight, 10) || 400;
+    const isLarge = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
+    const threshold = isLarge ? 3 : 4.5;
+    if (ratio < threshold) {
+      findings.push({
+        kind: "low-contrast",
+        severity: "HIGH",
+        title: "Text contrast is below WCAG AA threshold",
+        selector: selectorOf(element),
+        actual: "contrast=" + ratio.toFixed(2) + ":1; foreground=" + style.color + "; background=rgb(" + background.slice(0, 3).map(Math.round).join(", ") + ")",
+        expected: "At least " + threshold.toFixed(1) + ":1 for " + (isLarge ? "large" : "normal") + " text.",
+        bounds: rect(element)
       });
     }
   }
@@ -104,8 +179,20 @@ def inspect_url(
     browser_name: str,
     timeout_ms: int,
 ) -> dict[str, Any]:
-    if not url.startswith(("http://127.0.0.1", "http://localhost", "http://[::1]", "https://")):
-        raise ValueError("Visual inspection accepts localhost or HTTPS URLs only.")
+    from urllib.parse import urlsplit
+
+    parsed_url = urlsplit(url)
+    hostname = parsed_url.hostname
+    if parsed_url.username is not None or parsed_url.password is not None:
+        raise ValueError("Visual inspection URLs must not contain embedded credentials.")
+    try:
+        parsed_url.port
+    except ValueError as error:
+        raise ValueError(f"Invalid URL port: {error}") from error
+    if not hostname or parsed_url.scheme not in {"http", "https"}:
+        raise ValueError("Visual inspection accepts only valid HTTP or HTTPS URLs.")
+    if parsed_url.scheme == "http" and hostname.lower() not in {"127.0.0.1", "localhost", "::1"}:
+        raise ValueError("Plain HTTP visual inspection is limited to exact loopback hosts; use HTTPS for remote sites.")
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as error:
@@ -228,9 +315,9 @@ def inspect_url(
         "http_errors": http_errors, "findings": all_findings,
         "limitations": [
             "This is a real browser run, not a source-level visual proof.",
-            "Automated checks cover horizontal overflow, accessible names, form labels, image alt attributes and image loading, plus console and network errors.",
+            "Automated checks cover horizontal overflow, accessible names, form labels, image alt attributes and image loading, basic text contrast, plus console and network errors.",
             "Controls are not clicked and forms are not submitted because those actions may mutate application data.",
-            "Color contrast, screen-reader behavior, pixel-level alignment, and visual design judgment require specialist or manual review.",
+            "Basic contrast estimates do not model gradients, images, pseudo-elements, or every compositing case; screen-reader behavior and visual design judgment still require specialist or manual review.",
             "Source file and line localization are unavailable unless the application exposes source maps or instrumentation.",
         ],
     }
