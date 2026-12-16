@@ -45,6 +45,23 @@ By default, AET compares exit codes and complete stdout using SHA-256 digests an
 
 Mismatching inputs and bounded command output are saved under .aet/differential/. At most 100 counterexample artifacts are retained per run; the report still records the total mismatch count. Mismatches are UNTRIAGED, not automatically confirmed defects. Any non-zero child exit marks the aggregate differential run FAIL, even when both programs fail identically. Differential agreement does not prove correctness. Choose an independent reference implementation and meaningful corpus, then reproduce and minimize mismatches before assigning a root cause.
 
+## Deterministic cooperative schedule exploration
+
+A scenario file must define `build_scenario()` and return a `ScheduleScenario`:
+
+- `tasks` maps each task name to a list of synchronous zero-argument operation callables.
+- `invariant`, when supplied, must return a boolean and is checked before execution and after every operation.
+- `postcondition`, when supplied, must return a boolean and is checked after the entire schedule completes.
+
+Run the bounded explorer:
+
+    aet schedule explore --scenario examples/schedule_race_target.py \
+      --max-schedules 1000 --max-steps 200
+
+AET enumerates task-order interleavings while preserving the order of operations within each task. Every schedule is replayed from a fresh scenario factory result. The default cap is 1,000 schedules; the CLI accepts 1–10,000 schedules and 1–200 operations. Failure traces are stored under .aet/schedule-runs/, and each failed schedule is recorded as an untriaged finding. A truncated exploration exits non-zero and is not recorded as a successful test.
+
+This is cooperative model checking at user-declared synchronous operation boundaries, not instrumentation of arbitrary Python threads, native locks, processes, or the operating-system scheduler. A callback can block the CLI because operations are not preempted. Scenario files execute as Python code with the current user's permissions; they must use fresh in-memory state and avoid external side effects. AET is not a sandbox.
+
 ## Recorded command runner
 
     aet test run --timeout 180 -- python -m unittest discover -s tests -v

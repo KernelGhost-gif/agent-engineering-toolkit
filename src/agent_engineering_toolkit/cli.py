@@ -21,6 +21,7 @@ from .models import ClaimClass, ClaimRecord, EvidenceRecord, TaskContract, utc_n
 from .mutation import run_mutation
 from .policy import PolicyEngine
 from .runner import run_command
+from .schedule import run_schedule_exploration
 from .store import StateStore
 from .visual import inspect_url
 
@@ -159,6 +160,13 @@ def build_parser() -> argparse.ArgumentParser:
     mutation_run.add_argument("--timeout", type=int, default=60)
     mutation_run.add_argument("--max-duration", type=int, default=600)
     mutation_run.add_argument("--strict", action="store_true", help="Exit non-zero when any mutant survives or times out.")
+
+    schedule = commands.add_parser("schedule", help="Explore deterministic cooperative task interleavings.")
+    schedule_commands = schedule.add_subparsers(dest="schedule_command", required=True)
+    explore_schedule = schedule_commands.add_parser("explore")
+    explore_schedule.add_argument("--scenario", required=True, help="Python scenario file inside this repository.")
+    explore_schedule.add_argument("--max-schedules", type=int, default=1000)
+    explore_schedule.add_argument("--max-steps", type=int, default=200)
 
     commands.add_parser("mcp", help="Run the local MCP server over stdio.")
     return parser
@@ -333,6 +341,14 @@ def _mutation(args: argparse.Namespace) -> int:
     return 0
 
 
+def _schedule(args: argparse.Namespace) -> int:
+    result = run_schedule_exploration(
+        _store(args), args.scenario, args.max_schedules, args.max_steps
+    )
+    _print_json(result)
+    return 0 if result["exit_code"] == 0 else 1
+
+
 def _fuzz(args: argparse.Namespace) -> int:
     result = run_fuzz(_store(args), args.target, args.duration, args.max_input_len)
     _print_json(result)
@@ -407,6 +423,8 @@ def main(argv: list[str] | None = None) -> int:
             return _visual(args)
         if args.command == "mutation" and args.mutation_command == "run":
             return _mutation(args)
+        if args.command == "schedule" and args.schedule_command == "explore":
+            return _schedule(args)
         if args.command == "fuzz" and args.fuzz_command == "run":
             return _fuzz(args)
         if args.command == "differential" and args.differential_command == "compare":
@@ -430,7 +448,7 @@ def main(argv: list[str] | None = None) -> int:
             from .mcp_server import serve
 
             return serve(_store(args))
-    except (ValueError, OSError, RuntimeError) as error:
+    except (ValueError, OSError, RuntimeError, ImportError, SyntaxError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     parser.error("Unsupported command.")
