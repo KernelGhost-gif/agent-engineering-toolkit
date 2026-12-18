@@ -174,7 +174,10 @@ def build_parser() -> argparse.ArgumentParser:
     security_scan = security_commands.add_parser("scan")
     security_scan.add_argument("--path", action="append", dest="paths", default=[], help="Python/text source or configuration file, or directory (repeatable; defaults to repository root).")
     security_scan.add_argument("--max-files", type=int, default=5000)
-    security_scan.add_argument("--strict", action="store_true", help="Exit non-zero when findings are present.")
+    baseline_group = security_scan.add_mutually_exclusive_group()
+    baseline_group.add_argument("--baseline", help="Compare findings with a versioned JSON baseline.")
+    baseline_group.add_argument("--write-baseline", dest="write_baseline", help="Create or replace a JSON baseline from a complete scan.")
+    security_scan.add_argument("--strict", action="store_true", help="Exit non-zero when findings (or baseline-new findings) are present.")
 
     commands.add_parser("mcp", help="Run the local MCP server over stdio.")
     return parser
@@ -350,7 +353,10 @@ def _mutation(args: argparse.Namespace) -> int:
 
 
 def _security(args: argparse.Namespace) -> int:
-    result = run_security_scan(_store(args), args.paths, args.max_files, args.strict)
+    result = run_security_scan(
+        _store(args), args.paths, args.max_files, args.strict,
+        args.baseline, args.write_baseline,
+    )
     _print_json(result)
     return result["exit_code"]
 

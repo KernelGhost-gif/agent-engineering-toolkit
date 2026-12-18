@@ -51,6 +51,13 @@ Mismatching inputs and bounded command output are saved under .aet/differential/
 
 The scanner applies ten focused AST rules to Python files and a line-oriented credential heuristic (AET011) to selected text source/configuration files, including .env variants, JSON/YAML/TOML/INI, shell, JavaScript/TypeScript, and selected systems-language files. Matched credential values are omitted from findings and reports. Findings are potential issues and remain unconfirmed until reviewed. The report records scanned-file digests and completeness information under .aet/security-runs/. A Python syntax error, invalid UTF-8 file, or skipped oversized file makes the run incomplete. This is a bounded heuristic check, not a substitute for full SAST, dependency auditing, or dedicated repository-wide secret scanning.
 
+To make strict scans fail only for findings introduced after an accepted snapshot, first create and commit a baseline, then pass it on later runs:
+
+    aet security scan --path src --write-baseline security-baseline.json
+    aet security scan --path src --baseline security-baseline.json --strict
+
+The versioned baseline stores SHA-256 finding fingerprints only. Fingerprints include rule, relative file path, line, and column; relocated findings may be treated as new. A baseline is never written from an incomplete scan. Review baseline updates rather than automatically accepting findings.
+
 ## Deterministic cooperative schedule exploration
 
 A scenario file must define `build_scenario()` and return a `ScheduleScenario`:

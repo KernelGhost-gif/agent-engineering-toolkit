@@ -163,6 +163,57 @@ PORT=8080
         with self.assertRaisesRegex(ValueError, "supported text"):
             run_security_scan(self.store, ["notes.md"])
 
+    def test_security_baseline_suppresses_existing_and_fails_on_new_findings(self) -> None:
+        self.write("app.py", "eval('first')\n")
+        created = run_security_scan(
+            self.store, ["app.py"], write_baseline_path="security-baseline.json"
+        )
+        baseline_file = self.root / "security-baseline.json"
+        self.assertEqual(created["exit_code"], 0)
+        self.assertTrue(created["baseline"]["written"])
+        document = json.loads(baseline_file.read_text(encoding="utf-8"))
+        self.assertEqual(document["schema_version"], 1)
+        self.assertEqual(len(document["fingerprints"]), 1)
+
+        unchanged = run_security_scan(
+            self.store, ["app.py"], strict=True, baseline_path="security-baseline.json"
+        )
+        self.assertEqual(unchanged["finding_count"], 1)
+        self.assertEqual(unchanged["new_finding_count"], 0)
+        self.assertEqual(unchanged["exit_code"], 0)
+
+        self.write("app.py", "eval('first')\neval('second')\n")
+        changed = run_security_scan(
+            self.store, ["app.py"], strict=True, baseline_path="security-baseline.json"
+        )
+        self.assertEqual(changed["finding_count"], 2)
+        self.assertEqual(changed["new_finding_count"], 1)
+        self.assertEqual(changed["baseline"]["suppressed_finding_count"], 1)
+        self.assertEqual(changed["exit_code"], 1)
+
+    def test_security_baseline_rejects_invalid_schema_and_outside_paths(self) -> None:
+        self.write("bad-baseline.json", '{"schema_version": 7, "fingerprints": []}')
+        with self.assertRaisesRegex(ValueError, "unsupported schema"):
+            run_security_scan(self.store, ["app.py"], baseline_path="bad-baseline.json")
+        outside_temp = tempfile.TemporaryDirectory()
+        outside = Path(outside_temp.name) / "baseline.json"
+        outside.write_text('{"schema_version": 1, "fingerprints": []}', encoding="utf-8")
+        try:
+            with self.assertRaisesRegex(ValueError, "outside the repository"):
+                run_security_scan(self.store, ["app.py"], baseline_path=str(outside))
+        finally:
+            outside_temp.cleanup()
+
+    def test_incomplete_scan_does_not_write_a_security_baseline(self) -> None:
+        self.write("broken.py", "def broken(:\n")
+        result = run_security_scan(
+            self.store, ["broken.py"], write_baseline_path="security-baseline.json"
+        )
+        self.assertFalse(result["complete"])
+        self.assertFalse(result["baseline"]["written"])
+        self.assertEqual(result["exit_code"], 2)
+        self.assertFalse((self.root / "security-baseline.json").exists())
+
     def test_safe_patterns_do_not_trigger(self) -> None:
         self.write("safe.py", """
 import subprocess
@@ -254,6 +305,11 @@ def safe(data, url, cursor):
         self.assertEqual(parsed.command, "security")
         self.assertEqual(parsed.paths, ["app.py"])
         self.assertEqual(parsed.max_files, 9)
+        baseline_parsed = build_parser().parse_args([
+            "--root", str(self.root), "security", "scan", "--path", "app.py",
+            "--baseline", "security-baseline.json",
+        ])
+        self.assertEqual(baseline_parsed.baseline, "security-baseline.json")
         with redirect_stdout(io.StringIO()):
             ordinary = main(["--root", str(self.root), "security", "scan", "--path", "app.py"])
             strict = main([

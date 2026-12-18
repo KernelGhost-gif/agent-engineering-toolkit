@@ -35,6 +35,13 @@ The scanner is read-only. Python source is parsed with the standard-library AST.
 
 Selected non-Python text source/configuration files receive line-oriented credential checks (AET011). Supported inputs include .env variants, JSON, YAML, TOML, INI/config, properties, shell, JavaScript/TypeScript, Go, Rust, Java/Kotlin, Ruby, PHP, Terraform/HCL, and Dockerfiles. The text heuristic checks credential-like assignment names and selected recognizable token formats; it skips lines that begin with common comment markers. It does not parse the full grammar of each language or configuration format.
 
+A reviewed finding baseline can be created and enforced:
+
+    aet security scan --path src --write-baseline security-baseline.json
+    aet security scan --path src --baseline security-baseline.json --strict
+
+The baseline is versioned JSON containing only SHA-256 fingerprints, the rule-set identifiers, and a schema version. A fingerprint is derived from the rule ID, repository-relative file path, line, and column; no matched credential values or source-line text are stored. The comparison mode returns all findings but makes strict mode fail only for new fingerprints. Moving a finding to a different line or column can therefore make it appear new. Baseline paths must be regular JSON files within the repository; malformed, unsupported, oversized, or out-of-tree baselines are rejected. A baseline can be created or replaced only after a complete scan. Review and commit baseline changes as part of code review.
+
 Reports and untriaged findings are written beneath .aet/security-runs/ and the existing findings ledger. The report includes scanned-file SHA-256 digests, parse errors, skipped files, and an explicit completeness state. Syntax errors and size-limit skips make a scan incomplete; an incomplete scan is not a clean scan. Findings do not include source-line contents or matched literal values.
 
 These rules are heuristics, not proof of exploitability. The text scanner can produce false positives and false negatives, does not decode arbitrary encodings, and does not recognize every credential format. It skips unsupported extensions and does not inspect binary files, documents, dependencies, native code, deployment platforms, or runtime behavior. Neither AET010 nor AET011 performs general data-flow analysis or verifies that a value is live. This is not a complete repository-wide secret scanner. Expect false positives and false negatives. Review findings manually and use dedicated SAST, dependency, and secret-scanning tools for broader coverage.

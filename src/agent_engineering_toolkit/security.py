@@ -337,6 +337,72 @@ def _analyze_text(source: str, filename: str) -> list[dict[str, Any]]:
     return findings
 
 
+def _finding_fingerprint(finding: dict[str, Any]) -> str:
+    identity = "\0".join((
+        str(finding["rule_id"]), str(finding["source_file"]),
+        str(finding["line"]), str(finding["column"]),
+    ))
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
+def _baseline_path(root: Path, supplied: str) -> Path:
+    candidate = Path(supplied)
+    candidate = candidate if candidate.is_absolute() else root / candidate
+    resolved = candidate.resolve()
+    try:
+        resolved.relative_to(root.resolve())
+    except ValueError:
+        raise ValueError(f"Security baseline path resolves outside the repository: {supplied}") from None
+    current = candidate
+    while current != root and current != current.parent:
+        if current.is_symlink():
+            raise ValueError(f"Security baseline path must not traverse a symbolic link: {supplied}")
+        current = current.parent
+    if candidate.suffix.casefold() != ".json":
+        raise ValueError("Security baseline path must use a .json extension.")
+    if resolved.exists() and not resolved.is_file():
+        raise ValueError("Security baseline path must be a regular file.")
+    return resolved
+
+
+def _read_baseline(path: Path) -> set[str]:
+    if not path.exists():
+        raise ValueError(f"Security baseline does not exist: {path.name}")
+    if path.stat().st_size > 2 * 1024 * 1024:
+        raise ValueError("Security baseline exceeds the 2 MiB limit.")
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError("Security baseline is not valid UTF-8 JSON.") from None
+    if not isinstance(document, dict) or document.get("schema_version") != 1:
+        raise ValueError("Security baseline has an unsupported schema version.")
+    fingerprints = document.get("fingerprints")
+    if (
+        not isinstance(fingerprints, list) or len(fingerprints) > 100_000
+        or any(
+            not isinstance(item, str) or re.fullmatch(r"[0-9a-f]{64}", item) is None
+            for item in fingerprints
+        )
+    ):
+        raise ValueError("Security baseline fingerprints are malformed.")
+    return set(fingerprints)
+
+
+def _write_baseline(path: Path, findings: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    document = {
+        "schema_version": 1,
+        "rule_set": list(_RULES),
+        "fingerprints": sorted({item["fingerprint"] for item in findings}),
+    }
+    temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    try:
+        temporary.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def _inside_root(root: Path, supplied: str) -> Path:
     candidate = Path(supplied)
     candidate = candidate if candidate.is_absolute() else root / candidate
@@ -390,11 +456,20 @@ def _collect(root: Path, paths: list[str], max_files: int) -> list[Path]:
 
 def run_security_scan(
     store: StateStore, paths: list[str] | None = None, max_files: int = 5000,
-    strict: bool = False,
+    strict: bool = False, baseline_path: str | None = None,
+    write_baseline_path: str | None = None,
 ) -> dict[str, Any]:
     if not 1 <= max_files <= _MAX_FILES:
         raise ValueError(f"max_files must be between 1 and {_MAX_FILES}.")
+    if baseline_path and write_baseline_path:
+        raise ValueError("Choose either --baseline or --write-baseline, not both.")
     root = store.root.resolve()
+    baseline_target = (
+        _baseline_path(root, baseline_path) if baseline_path
+        else _baseline_path(root, write_baseline_path) if write_baseline_path
+        else None
+    )
+    known_fingerprints = _read_baseline(baseline_target) if baseline_path and baseline_target else set()
     files = _collect(root, paths or [], max_files)
     run_id = str(uuid4())
     run_dir = store.state_dir / "security-runs" / run_id
@@ -443,6 +518,8 @@ def run_security_scan(
             findings.extend(_analyze_text(source, relative))
             text_files_scanned += 1
 
+    for finding in findings:
+        finding["fingerprint"] = _finding_fingerprint(finding)
     severities = {
         level: sum(f["severity"] == level for f in findings)
         for level in ("HIGH", "MEDIUM", "LOW")
@@ -459,7 +536,31 @@ def run_security_scan(
         })
 
     complete = bool(files) and not parse_errors and not skipped
-    exit_code = 2 if not complete else (1 if strict and findings else 0)
+    new_findings = (
+        [item for item in findings if item["fingerprint"] not in known_fingerprints]
+        if baseline_path else findings
+    )
+    baseline_info: dict[str, Any] | None = None
+    if baseline_path and baseline_target:
+        baseline_info = {
+            "mode": "compare", "path": baseline_target.relative_to(root).as_posix(),
+            "known_fingerprints": len(known_fingerprints),
+            "new_finding_count": len(new_findings),
+            "suppressed_finding_count": len(findings) - len(new_findings),
+        }
+    elif write_baseline_path and baseline_target:
+        baseline_info = {
+            "mode": "write", "path": baseline_target.relative_to(root).as_posix(),
+            "fingerprint_count": len({item["fingerprint"] for item in findings}),
+            "written": False,
+        }
+        if complete:
+            _write_baseline(baseline_target, findings)
+            baseline_info["written"] = True
+        else:
+            baseline_info["error"] = "Incomplete scans cannot create or replace a baseline."
+    strict_findings = new_findings if baseline_path else findings
+    exit_code = 2 if not complete else (1 if strict and strict_findings else 0)
     scanned = len(files) - len(skipped) - len(parse_errors)
     summary = (
         f"Scanned {scanned} source files ({python_files_scanned} Python, "
@@ -476,13 +577,16 @@ def run_security_scan(
         "complete": complete, "no_python_sources": python_files_scanned == 0,
         "no_scannable_sources": not files, "strict": strict, "rule_set": list(_RULES),
         "severity_counts": severities, "finding_count": len(findings),
-        "findings": findings, "exit_code": exit_code,
+        "new_finding_count": len(new_findings) if baseline_path else len(findings),
+        "new_findings": new_findings,
+        "findings": findings, "baseline": baseline_info, "exit_code": exit_code,
         "limitations": [
             "Python checks use AST heuristics; supported non-Python files use line-oriented text heuristics only.",
             "Text scanning covers selected source/configuration extensions and .env/Dockerfile names; unsupported formats, binary files, and runtime behavior are not inspected.",
             "Credential detection uses names and selected token patterns; it does not decode arbitrary encodings, inspect all secret formats, or perform general data-flow analysis.",
             "Findings are potential risks requiring manual confirmation; absence of findings is not proof of security.",
             "No general taint analysis, arbitrary alias or wrapper resolution, dependency auditing, or deployment inspection.",
+            "Baseline fingerprints use rule, repository-relative path, line, and column; moving a finding can make it appear new.",
             "At most 20,000 files, 50 MiB total source, and 2 MiB per file are considered.",
         ],
     }
