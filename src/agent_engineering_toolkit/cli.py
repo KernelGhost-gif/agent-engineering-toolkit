@@ -22,6 +22,7 @@ from .mutation import run_mutation
 from .policy import PolicyEngine
 from .runner import run_command
 from .schedule import run_schedule_exploration
+from .security import run_security_scan
 from .store import StateStore
 from .visual import inspect_url
 
@@ -167,6 +168,13 @@ def build_parser() -> argparse.ArgumentParser:
     explore_schedule.add_argument("--scenario", required=True, help="Python scenario file inside this repository.")
     explore_schedule.add_argument("--max-schedules", type=int, default=1000)
     explore_schedule.add_argument("--max-steps", type=int, default=200)
+
+    security = commands.add_parser("security", help="Run focused static security checks.")
+    security_commands = security.add_subparsers(dest="security_command", required=True)
+    security_scan = security_commands.add_parser("scan")
+    security_scan.add_argument("--path", action="append", dest="paths", default=[], help="Python file or directory (repeatable; defaults to repository root).")
+    security_scan.add_argument("--max-files", type=int, default=5000)
+    security_scan.add_argument("--strict", action="store_true", help="Exit non-zero when findings are present.")
 
     commands.add_parser("mcp", help="Run the local MCP server over stdio.")
     return parser
@@ -341,6 +349,12 @@ def _mutation(args: argparse.Namespace) -> int:
     return 0
 
 
+def _security(args: argparse.Namespace) -> int:
+    result = run_security_scan(_store(args), args.paths, args.max_files, args.strict)
+    _print_json(result)
+    return result["exit_code"]
+
+
 def _schedule(args: argparse.Namespace) -> int:
     result = run_schedule_exploration(
         _store(args), args.scenario, args.max_schedules, args.max_steps
@@ -425,6 +439,8 @@ def main(argv: list[str] | None = None) -> int:
             return _mutation(args)
         if args.command == "schedule" and args.schedule_command == "explore":
             return _schedule(args)
+        if args.command == "security" and args.security_command == "scan":
+            return _security(args)
         if args.command == "fuzz" and args.fuzz_command == "run":
             return _fuzz(args)
         if args.command == "differential" and args.differential_command == "compare":

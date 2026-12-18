@@ -139,11 +139,17 @@ class StateStore:
         self._insert("findings", finding["finding_id"], finding, finding["timestamp"])
 
     def _rows(self, table: str) -> list[dict[str, Any]]:
-        permitted = {"evidence", "claims", "test_runs", "operation_events", "findings"}
-        if table not in permitted:
+        queries = {
+            "evidence": "SELECT payload FROM evidence ORDER BY timestamp",
+            "claims": "SELECT payload FROM claims ORDER BY timestamp",
+            "test_runs": "SELECT payload FROM test_runs ORDER BY timestamp",
+            "operation_events": "SELECT payload FROM operation_events ORDER BY timestamp",
+            "findings": "SELECT payload FROM findings ORDER BY timestamp",
+        }
+        if table not in queries:
             raise ValueError("Invalid state table.")
         with self._connect() as db:
-            rows = db.execute(f"SELECT payload FROM {table} ORDER BY timestamp").fetchall()
+            rows = db.execute(queries[table]).fetchall()
         return [json.loads(row["payload"]) for row in rows]
 
     def evidence(self) -> list[dict[str, Any]]:

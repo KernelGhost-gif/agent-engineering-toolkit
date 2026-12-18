@@ -25,10 +25,22 @@ aet test run executes the exact argument vector supplied after --, with shell=Fa
 
 The visual inspector launches a real browser against the explicitly supplied URL. Localhost and HTTPS are accepted. The browser may load network resources from the page. Use a test environment and test accounts; do not point it at production workflows or pages that trigger side effects. The inspector does not click buttons or submit forms.
 
+## Static Python security scan
+
+Run:
+
+    aet security scan --path src --strict
+
+The scanner is read-only and parses Python source with the standard-library AST. It checks direct dynamic code execution (AET001), subprocess shell mode (AET002), shell command APIs (AET003), pickle/dill/shelve and selected object loaders (AET004), unsafe YAML loading (AET005), explicitly disabled TLS verification (AET006), tempfile.mktemp (AET007), MD5/SHA-1 use (AET008), and obviously formatted or concatenated SQL passed to execute/executemany (AET009). Direct import aliases are resolved for these checks.
+
+Reports and untriaged findings are written beneath .aet/security-runs/ and the existing findings ledger. The report includes scanned-file SHA-256 digests, parse errors, skipped files, and an explicit completeness state. Syntax errors and size-limit skips make a scan incomplete; an incomplete scan is not a clean scan. Findings do not include source-line contents or matched literal values.
+
+These rules are heuristics, not proof of exploitability. They do not perform general taint analysis, resolve arbitrary dynamic aliases or wrapper functions, inspect secrets, dependencies, native code, non-Python files, deployment configuration, or runtime behavior. Expect false positives and false negatives. Review findings manually and use dedicated SAST, dependency, and secret-scanning tools for broader coverage.
+
 ## Claims and reports
 
 Evidence IDs establish a local provenance link, not semantic truth. A person or agent can record an inaccurate observation. The report gate checks required evidence types and successful recorded exit codes, but it does not prove a source passage is authoritative or that a test exercises the claimed behavior. TESTED claims require a matching AET test evidence record and command-run record, including the same run ID, command, exit code, timeout state, and a successful zero exit. DOCUMENTED claims require a source URL and publisher. Claims marked INFERRED, HYPOTHESIS, UNKNOWN, or CONTRADICTED are never eligible for verified reporting.
 
 ## Threat model limitations
 
-This initial release does not implement OS-level process isolation, resource quotas for arbitrary child processes, credential vaulting, a full shell AST/effect analyzer, semantic natural-language claim extraction, multi-agent consensus, complete mutation-operator coverage, complete fuzz exploration, race exploration, a complete security scanner, or full accessibility conformance. Treat these as explicit gaps, not hidden capabilities.
+This initial release does not implement OS-level process isolation, resource quotas for arbitrary child processes, credential vaulting, a full shell AST/effect analyzer, semantic natural-language claim extraction, multi-agent consensus, complete mutation-operator coverage, complete fuzz exploration, race exploration, a full taint-aware, dependency-aware security scanner, or full accessibility conformance. Treat these as explicit gaps, not hidden capabilities.

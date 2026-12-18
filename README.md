@@ -18,6 +18,7 @@ AET is intentionally not a universal agent sandbox. It can deny operations only 
 - **Coverage-guided fuzzing:** optional Atheris runner stores bounded campaign artifacts and reports locally.
 - **Differential testing:** compares two commands against identical corpus inputs and preserves reproducible mismatch artifacts.
 - **Deterministic schedule exploration:** enumerates bounded interleavings of cooperative tasks at explicit operation boundaries and checks invariants and postconditions.
+- **Static security checks:** read-only Python AST heuristics detect risky dynamic execution, shell use, unsafe deserialization/YAML, disabled TLS verification, weak hashes, race-prone temp paths, and dynamic SQL.
 - **Browser QA:** optional Playwright inspection at multiple viewports, screenshots, document overflow, accessible names, form labels, image alt/load checks, console exceptions, failed requests, and HTTP errors.
 - **Read-only dashboard:** a self-hosted loopback web panel derived from recorded project state.
 - **Agent connectivity:** Codex, Claude Code, and Antigravity pre-tool hook templates, plus a small stdio MCP server.
@@ -135,6 +136,18 @@ The example deliberately models a lost update. Two workers read the same counter
 
 This explores only the boundaries represented by the scenario's operation callables. It does not instrument Python bytecode, control OS threads or processes, or reproduce the operating system's scheduler. Each schedule is rebuilt by calling `build_scenario()`; scenario authors must avoid external side effects and return fresh state. Scenario files execute as local Python code with the current user's permissions. AET is not a sandbox.
 
+## Static security scan
+
+Run the focused Python source checks against the whole repository or selected directories:
+
+~~~sh
+aet security scan --path src --path tests --strict
+~~~
+
+The scanner records potential findings and source locations under `.aet/`, together with a JSON report and SHA-256 manifest of scanned files. Strict mode exits non-zero when potential findings exist. Review every result; the rules are heuristics and do not establish exploitability.
+
+The scan is Python AST only. It does not inspect secrets, dependencies, non-Python files, deployment settings, runtime behavior, or general data flow. A clean result is not a security certification. See [docs/SECURITY.md](docs/SECURITY.md).
+
 ## Browser inspection
 
 Install the optional browser dependency and Chromium:
@@ -193,4 +206,4 @@ CI runs Ruff, the unittest suite, and a package wheel build on Python 3.11–3.1
 
 ## Current release limitations
 
-This is an initial usable core, not a universal agent sandbox. It includes Hypothesis property checks, optional Atheris fuzzing, bounded differential comparison, isolated AST mutation testing, and deterministic cooperative schedule exploration. It does not yet implement automatic metamorphic-relation generation, instrumented exploration of arbitrary OS-thread/process schedules, a complete security scanner, or agent-specific visual interaction replay. Its policy does not replace OS sandboxing and cannot reason about every shell side effect. Adapter hooks must be installed and tested in each host version. See the security and integration notes before enabling hooks on important repositories.
+This is an initial usable core, not a universal agent sandbox. It includes Hypothesis property checks, optional Atheris fuzzing, bounded differential comparison, isolated AST mutation testing, and deterministic cooperative schedule exploration. It does not yet implement automatic metamorphic-relation generation, instrumented exploration of arbitrary OS-thread/process schedules, full taint-aware or dependency-aware SAST, or agent-specific visual interaction replay. Its policy does not replace OS sandboxing and cannot reason about every shell side effect. Adapter hooks must be installed and tested in each host version. See the security and integration notes before enabling hooks on important repositories.

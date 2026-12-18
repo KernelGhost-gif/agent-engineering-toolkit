@@ -45,6 +45,12 @@ By default, AET compares exit codes and complete stdout using SHA-256 digests an
 
 Mismatching inputs and bounded command output are saved under .aet/differential/. At most 100 counterexample artifacts are retained per run; the report still records the total mismatch count. Mismatches are UNTRIAGED, not automatically confirmed defects. Any non-zero child exit marks the aggregate differential run FAIL, even when both programs fail identically. Differential agreement does not prove correctness. Choose an independent reference implementation and meaningful corpus, then reproduce and minimize mismatches before assigning a root cause.
 
+## Static security checks
+
+    aet security scan --path src --path tests --strict
+
+The scanner parses Python files and applies the nine focused AST rules documented in SECURITY.md. Findings are potential issues and remain unconfirmed until reviewed. The report records scanned file digests and completeness information under .aet/security-runs/. A syntax error or skipped oversized file makes the run incomplete. This is a focused heuristic check, not a substitute for full SAST, dependency auditing, or secret scanning.
+
 ## Deterministic cooperative schedule exploration
 
 A scenario file must define `build_scenario()` and return a `ScheduleScenario`:

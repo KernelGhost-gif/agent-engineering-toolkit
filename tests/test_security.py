@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+import io
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+from agent_engineering_toolkit.cli import build_parser, main
+from agent_engineering_toolkit.security import run_security_scan
+from agent_engineering_toolkit.store import StateStore
+
+
+class SecurityScanTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.store = StateStore(self.root)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def write(self, relative: str, source: str) -> None:
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source.lstrip(), encoding="utf-8")
+
+    def test_detects_risky_calls_and_direct_import_aliases(self) -> None:
+        self.write("app.py", """
+import subprocess as sp
+import os as operating
+import pickle as p
+import yaml as y
+import requests as http
+import ssl as tls
+import tempfile as temp
+import hashlib as hashes
+from builtins import eval as evaluate
+
+def risky(data, url, cursor):
+    evaluate(data)
+    exec(data)
+    sp.run("echo unsafe", shell=True)
+    operating.system("echo unsafe")
+    p.loads(data)
+    y.load(data)
+    y.load(data, Loader=y.SafeLoader)
+    http.get(url, verify=False)
+    tls._create_unverified_context()
+    temp.mktemp()
+    hashes.md5(data)
+    cursor.execute(f"SELECT * FROM users WHERE id={data}")
+    cursor.execute("SELECT * FROM users WHERE id = ?", (data,))
+""")
+        result = run_security_scan(self.store, ["app.py"])
+        self.assertEqual(
+            {f["rule_id"] for f in result["findings"]},
+            {"AET001", "AET002", "AET003", "AET004", "AET005", "AET006", "AET007", "AET008", "AET009"},
+        )
+        self.assertEqual(result["exit_code"], 0)
+        self.assertFalse(result["findings"][0]["confirmed"])
+        self.assertEqual(self.store.findings()[0]["kind"], "static-security")
+        self.assertEqual(len(result["file_manifest"]), 1)
+        self.assertEqual(len(result["file_manifest"][0]["sha256"]), 64)
+
+    def test_safe_patterns_do_not_trigger(self) -> None:
+        self.write("safe.py", """
+import subprocess
+import yaml
+import requests
+import hashlib
+from yaml import SafeLoader
+from tempfile import NamedTemporaryFile
+
+def safe(data, url, cursor):
+    subprocess.run(["echo", "safe"], shell=False)
+    yaml.safe_load(data)
+    yaml.load(data, Loader=SafeLoader)
+    yaml.load(data, SafeLoader)
+    requests.get(url, verify=True)
+    hashlib.sha256(data)
+    cursor.execute("SELECT * FROM users WHERE id = ?", (data,))
+    NamedTemporaryFile()
+""")
+        result = run_security_scan(self.store, ["safe.py"])
+        self.assertEqual(result["finding_count"], 0)
+        self.assertEqual(result["exit_code"], 0)
+        self.assertTrue(result["complete"])
+
+    def test_ignored_directories_and_symlink_files_are_not_scanned(self) -> None:
+        self.write("app.py", "value = 1\n")
+        self.write(".venv/lib/site.py", "eval('ignored')\n")
+        outside_temp = tempfile.TemporaryDirectory()
+        outside = Path(outside_temp.name) / "outside.py"
+        outside.write_text("eval('outside')\n", encoding="utf-8")
+        try:
+            (self.root / "linked.py").symlink_to(outside)
+            result = run_security_scan(self.store)
+            self.assertEqual(result["files_discovered"], 1)
+            self.assertEqual(result["finding_count"], 0)
+        finally:
+            outside_temp.cleanup()
+
+    def test_rejects_outside_and_symlink_scan_paths(self) -> None:
+        outside_temp = tempfile.TemporaryDirectory()
+        outside = Path(outside_temp.name) / "outside.py"
+        outside.write_text("value = 1\n", encoding="utf-8")
+        try:
+            with self.assertRaises(ValueError):
+                run_security_scan(self.store, [str(outside)])
+            (self.root / "linked.py").symlink_to(outside)
+            with self.assertRaises(ValueError):
+                run_security_scan(self.store, ["linked.py"])
+        finally:
+            outside_temp.cleanup()
+
+    def test_parse_error_marks_scan_incomplete(self) -> None:
+        self.write("broken.py", "def broken(:\n")
+        result = run_security_scan(self.store, ["broken.py"])
+        self.assertEqual(result["parse_errors"][0]["path"], "broken.py")
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["exit_code"], 2)
+        self.assertEqual(result["files_scanned"], 0)
+
+
+    def test_empty_scan_is_not_reported_as_clean(self) -> None:
+        (self.root / "empty").mkdir()
+        result = run_security_scan(self.store, ["empty"])
+        self.assertFalse(result["complete"])
+        self.assertTrue(result["no_python_sources"])
+        self.assertEqual(result["exit_code"], 2)
+
+    def test_file_count_limit_is_enforced(self) -> None:
+        self.write("one.py", "value = 1\n")
+        self.write("two.py", "value = 2\n")
+        with self.assertRaises(ValueError):
+            run_security_scan(self.store, max_files=1)
+
+
+    def test_oversized_file_marks_scan_incomplete(self) -> None:
+        (self.root / "large.py").write_bytes(b"x = 1\\n" + (b"# padding\\n" * (300_000)))
+        result = run_security_scan(self.store, ["large.py"])
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["exit_code"], 2)
+        self.assertEqual(result["files_scanned"], 0)
+        self.assertEqual(len(result["files_skipped"]), 1)
+
+    def test_cli_strict_mode_fails_on_potential_findings(self) -> None:
+        self.write("app.py", "eval('unsafe')\n")
+        parsed = build_parser().parse_args([
+            "--root", str(self.root), "security", "scan",
+            "--path", "app.py", "--max-files", "9",
+        ])
+        self.assertEqual(parsed.command, "security")
+        self.assertEqual(parsed.paths, ["app.py"])
+        self.assertEqual(parsed.max_files, 9)
+        with redirect_stdout(io.StringIO()):
+            ordinary = main(["--root", str(self.root), "security", "scan", "--path", "app.py"])
+            strict = main([
+                "--root", str(self.root), "security", "scan", "--path", "app.py", "--strict",
+            ])
+        self.assertEqual(ordinary, 0)
+        self.assertEqual(strict, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
