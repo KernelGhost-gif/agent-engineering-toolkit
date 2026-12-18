@@ -207,7 +207,7 @@ def _analyze(tree: ast.AST, filename: str) -> list[dict[str, Any]]:
         elif isinstance(node, ast.Call):
             credential_values.extend(([keyword.arg], keyword.value) for keyword in node.keywords if keyword.arg)
         elif isinstance(node, ast.Dict):
-            for key, value in zip(node.keys, node.values):
+            for key, value in zip(node.keys, node.values, strict=True):
                 if isinstance(key, ast.Constant) and isinstance(key.value, str):
                     credential_values.append(([key.value], value))
 
