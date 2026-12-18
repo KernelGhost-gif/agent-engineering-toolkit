@@ -172,7 +172,7 @@ def build_parser() -> argparse.ArgumentParser:
     security = commands.add_parser("security", help="Run focused static security checks.")
     security_commands = security.add_subparsers(dest="security_command", required=True)
     security_scan = security_commands.add_parser("scan")
-    security_scan.add_argument("--path", action="append", dest="paths", default=[], help="Python file or directory (repeatable; defaults to repository root).")
+    security_scan.add_argument("--path", action="append", dest="paths", default=[], help="Python/text source or configuration file, or directory (repeatable; defaults to repository root).")
     security_scan.add_argument("--max-files", type=int, default=5000)
     security_scan.add_argument("--strict", action="store_true", help="Exit non-zero when findings are present.")
 

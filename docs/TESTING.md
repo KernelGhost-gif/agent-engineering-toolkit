@@ -49,7 +49,7 @@ Mismatching inputs and bounded command output are saved under .aet/differential/
 
     aet security scan --path src --path tests --strict
 
-The scanner parses Python files and applies the ten focused AST rules documented in SECURITY.md, including heuristic hard-coded credential checks that omit matched values from all findings and reports. Findings are potential issues and remain unconfirmed until reviewed. The report records scanned file digests and completeness information under .aet/security-runs/. A syntax error or skipped oversized file makes the run incomplete. This is a focused heuristic check, not a substitute for full SAST, dependency auditing, or dedicated repository-wide secret scanning.
+The scanner applies ten focused AST rules to Python files and a line-oriented credential heuristic (AET011) to selected text source/configuration files, including .env variants, JSON/YAML/TOML/INI, shell, JavaScript/TypeScript, and selected systems-language files. Matched credential values are omitted from findings and reports. Findings are potential issues and remain unconfirmed until reviewed. The report records scanned-file digests and completeness information under .aet/security-runs/. A Python syntax error, invalid UTF-8 file, or skipped oversized file makes the run incomplete. This is a bounded heuristic check, not a substitute for full SAST, dependency auditing, or dedicated repository-wide secret scanning.
 
 ## Deterministic cooperative schedule exploration
 

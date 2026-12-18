@@ -25,17 +25,19 @@ aet test run executes the exact argument vector supplied after --, with shell=Fa
 
 The visual inspector launches a real browser against the explicitly supplied URL. Localhost and HTTPS are accepted. The browser may load network resources from the page. Use a test environment and test accounts; do not point it at production workflows or pages that trigger side effects. The inspector does not click buttons or submit forms.
 
-## Static Python security scan
+## Static source and configuration security scan
 
 Run:
 
     aet security scan --path src --strict
 
-The scanner is read-only and parses Python source with the standard-library AST. It checks direct dynamic code execution (AET001), subprocess shell mode (AET002), shell command APIs (AET003), pickle/dill/shelve and selected object loaders (AET004), unsafe YAML loading (AET005), explicitly disabled TLS verification (AET006), tempfile.mktemp (AET007), MD5/SHA-1 use (AET008), and obviously formatted or concatenated SQL passed to execute/executemany (AET009), and likely hard-coded credentials in Python literals or recognizable AWS access-key identifiers, GitHub tokens, Google API keys, Slack tokens, and PEM private-key headers (AET010). Direct import aliases are resolved for the API checks.
+The scanner is read-only. Python source is parsed with the standard-library AST. It checks direct dynamic code execution (AET001), subprocess shell mode (AET002), shell command APIs (AET003), pickle/dill/shelve and selected object loaders (AET004), unsafe YAML loading (AET005), explicitly disabled TLS verification (AET006), tempfile.mktemp (AET007), MD5/SHA-1 use (AET008), obviously formatted or concatenated SQL passed to execute/executemany (AET009), and likely hard-coded credentials in Python literals or recognizable AWS access-key identifiers, GitHub tokens, Google API keys, Slack tokens, and PEM private-key headers (AET010). Direct import aliases are resolved for the API checks.
+
+Selected non-Python text source/configuration files receive line-oriented credential checks (AET011). Supported inputs include .env variants, JSON, YAML, TOML, INI/config, properties, shell, JavaScript/TypeScript, Go, Rust, Java/Kotlin, Ruby, PHP, Terraform/HCL, and Dockerfiles. The text heuristic checks credential-like assignment names and selected recognizable token formats; it skips lines that begin with common comment markers. It does not parse the full grammar of each language or configuration format.
 
 Reports and untriaged findings are written beneath .aet/security-runs/ and the existing findings ledger. The report includes scanned-file SHA-256 digests, parse errors, skipped files, and an explicit completeness state. Syntax errors and size-limit skips make a scan incomplete; an incomplete scan is not a clean scan. Findings do not include source-line contents or matched literal values.
 
-These rules are heuristics, not proof of exploitability. They do not perform general taint analysis, resolve arbitrary dynamic aliases or wrapper functions, inspect non-Python files, dependencies, native code, deployment configuration, or runtime behavior. AET010 is limited to credential-like Python assignments and selected recognizable token formats; it is not a repository-wide secret scanner. Expect false positives and false negatives. Review findings manually and use dedicated SAST, dependency, and secret-scanning tools for broader coverage.
+These rules are heuristics, not proof of exploitability. The text scanner can produce false positives and false negatives, does not decode arbitrary encodings, and does not recognize every credential format. It skips unsupported extensions and does not inspect binary files, documents, dependencies, native code, deployment platforms, or runtime behavior. Neither AET010 nor AET011 performs general data-flow analysis or verifies that a value is live. This is not a complete repository-wide secret scanner. Expect false positives and false negatives. Review findings manually and use dedicated SAST, dependency, and secret-scanning tools for broader coverage.
 
 ## Claims and reports
 

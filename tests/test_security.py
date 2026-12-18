@@ -106,6 +106,63 @@ TOKEN = "dummy-token-value"
         self.assertEqual(result["exit_code"], 0)
         self.assertTrue(result["complete"])
 
+    def test_scans_supported_text_files_and_redacts_values(self) -> None:
+        secrets = [
+            "text-api-key-value-12345",
+            "text-client-secret-value-67890",
+            "text-database-password-abcde",
+            "ghp_abcdefghijklmnopqrstuvwxyz123456",
+            "AKIA1234567890ABCDEF",
+        ]
+        self.write(".env.production", f"API_KEY={secrets[0]}\n# PASSWORD=commented-out-secret-123\n")
+        self.write("settings.json", f'{{"client_secret": "{secrets[1]}", "debug": false}}\n')
+        self.write("app.yaml", f"database_password: '{secrets[2]}'\n")
+        self.write("settings.toml", f'opaque = "{secrets[3]}"\n')
+        self.write("src/config.ts", f'export const AWS_KEY = "{secrets[4]}";\n')
+        result = run_security_scan(self.store, ["."])
+        self.assertEqual(result["finding_count"], 5)
+        self.assertEqual({item["rule_id"] for item in result["findings"]}, {"AET011"})
+        self.assertEqual(result["python_files_scanned"], 0)
+        self.assertEqual(result["text_files_scanned"], 5)
+        self.assertEqual(result["files_scanned"], 5)
+        serialized = json.dumps(result) + json.dumps(self.store.findings())
+        serialized += json.dumps(self.store.evidence())
+        report_path = (
+            self.root / ".aet" / "security-runs" / result["run_id"] / "report.json"
+        )
+        serialized += report_path.read_text(encoding="utf-8")
+        for secret in secrets:
+            self.assertNotIn(secret, serialized)
+        self.assertNotIn("commented-out-secret-123", serialized)
+
+    def test_text_scanner_ignores_placeholders_comments_and_noncredential_fields(self) -> None:
+        self.write(".env.example", """
+API_KEY=your_api_key
+PASSWORD=replace_me
+# CLIENT_SECRET=real-looking-secret-12345
+// TOKEN=real-looking-token-12345
+SERVICE_NAME=production-api
+PORT=8080
+""")
+        result = run_security_scan(self.store, [".env.example"], strict=True)
+        self.assertEqual(result["finding_count"], 0)
+        self.assertEqual(result["exit_code"], 0)
+        self.assertTrue(result["complete"])
+
+    def test_directory_scan_ignores_unsupported_documents(self) -> None:
+        self.write("app.py", "value = 1\n")
+        self.write("notes.md", "API_KEY = 'this-is-documentation-only-123'\n")
+        self.write("archive.txt", "PASSWORD=this-is-not-an-enabled-format-123\n")
+        result = run_security_scan(self.store)
+        self.assertEqual(result["files_discovered"], 1)
+        self.assertEqual(result["finding_count"], 0)
+        self.assertTrue(result["complete"])
+
+    def test_rejects_unsupported_file_as_explicit_scan_path(self) -> None:
+        self.write("notes.md", "value = 1\n")
+        with self.assertRaisesRegex(ValueError, "supported text"):
+            run_security_scan(self.store, ["notes.md"])
+
     def test_safe_patterns_do_not_trigger(self) -> None:
         self.write("safe.py", """
 import subprocess

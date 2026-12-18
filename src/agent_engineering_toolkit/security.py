@@ -54,6 +54,9 @@ _RULES: dict[str, dict[str, str]] = {
     "AET010": {"title": "Possible hard-coded credential", "severity": "HIGH",
         "message": "A string literal is assigned to a credential-like name or matches a known secret format; the value is intentionally omitted.",
         "recommendation": "Move credentials to a secret manager or runtime environment, and rotate exposed credentials."},
+    "AET011": {"title": "Possible hard-coded credential in text source", "severity": "HIGH",
+        "message": "A credential-like assignment or recognizable token appears in a supported text file; the value is intentionally omitted.",
+        "recommendation": "Move credentials to a secret manager or runtime environment, and rotate exposed credentials."},
 }
 _SUBPROCESS = {
     "subprocess.run", "subprocess.call", "subprocess.check_call",
@@ -77,6 +80,16 @@ _SECRET_FORMATS = (
     re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b"),
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
 )
+_TEXT_SECRET_ASSIGNMENT = re.compile(
+    r"""(?<![A-Za-z0-9])["']?(?P<name>[A-Za-z_][A-Za-z0-9_.-]{0,127})["']?\s*(?:=|:)\s*"""
+    r"""(?:"(?P<double>(?:\\.|[^"\\])*)"|'(?P<single>(?:\\.|[^'\\])*)'|"""
+    r"""(?P<bare>[^\s,;#}\\]]+))"""
+)
+_TEXT_EXTENSIONS = {
+    ".ini", ".cfg", ".conf", ".toml", ".json", ".yaml", ".yml", ".properties",
+    ".sh", ".bash", ".zsh", ".fish", ".js", ".jsx", ".ts", ".tsx", ".mjs",
+    ".cjs", ".go", ".rs", ".java", ".kt", ".rb", ".php", ".tf", ".hcl",
+}
 
 
 _DESERIALIZERS = {
@@ -151,18 +164,25 @@ def _target_names(node: ast.AST) -> list[str]:
     return []
 
 
-def _literal_credential(node: ast.AST) -> bool:
-    if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
-        return False
-    value = node.value.strip()
+def _credential_text(value: str) -> bool:
+    value = value.strip()
     if len(value) < 8:
         return False
     normalized = value.casefold()
     if normalized in _PLACEHOLDER_SECRETS:
         return False
-    if re.fullmatch(r"(?:your|example|dummy|sample|test|testing|placeholder|replace)[-_ ][a-z0-9_-]*", normalized):
-        return False
-    return True
+    return re.fullmatch(
+        r"(?:your|example|dummy|sample|test|testing|placeholder|replace)[-_ ][a-z0-9_-]*",
+        normalized,
+    ) is None
+
+
+def _literal_credential(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and _credential_text(node.value)
+    )
 
 
 def _known_secret_format(value: str) -> bool:
@@ -270,6 +290,53 @@ def _analyze(tree: ast.AST, filename: str) -> list[dict[str, Any]]:
     return sorted(findings, key=lambda x: (x["source_file"], x["line"], x["column"], x["rule_id"]))
 
 
+def _is_scannable_file(path: Path) -> bool:
+    name = path.name.casefold()
+    return (
+        path.suffix.casefold() == ".py"
+        or path.suffix.casefold() in _TEXT_EXTENSIONS
+        or name == ".env"
+        or name.startswith(".env.")
+        or name == "dockerfile"
+        or name.startswith("dockerfile.")
+    )
+
+
+def _analyze_text(source: str, filename: str) -> list[dict[str, Any]]:
+    rule = _RULES["AET011"]
+    findings: list[dict[str, Any]] = []
+    seen_lines: set[int] = set()
+    for line_number, line in enumerate(source.splitlines(), start=1):
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith(("#", "//", ";", "/*", "*", "<!--")):
+            continue
+        matches: list[tuple[int, str]] = []
+        for match in _TEXT_SECRET_ASSIGNMENT.finditer(line):
+            name = match.group("name")
+            value = match.group("double")
+            if value is None:
+                value = match.group("single")
+            if value is None:
+                value = match.group("bare") or ""
+            if _credential_name(name) and _credential_text(value):
+                matches.append((match.start("name"), value))
+        if not matches and _known_secret_format(line):
+            matches.append((0, ""))
+        for column, _value in matches:
+            if line_number in seen_lines:
+                break
+            seen_lines.add(line_number)
+            findings.append({
+                "rule_id": "AET011", "title": rule["title"],
+                "severity": rule["severity"], "message": rule["message"],
+                "recommendation": rule["recommendation"], "source_file": filename,
+                "source_location": f"line {line_number}, column {column + 1}",
+                "line": line_number, "column": column + 1, "confirmed": False,
+            })
+            break
+    return findings
+
+
 def _inside_root(root: Path, supplied: str) -> Path:
     candidate = Path(supplied)
     candidate = candidate if candidate.is_absolute() else root / candidate
@@ -287,8 +354,10 @@ def _inside_root(root: Path, supplied: str) -> Path:
         raise ValueError(f"Security scan path does not exist: {supplied}")
     if not (resolved.is_file() or resolved.is_dir()):
         raise ValueError(f"Security scan path must be a file or directory: {supplied}")
-    if resolved.is_file() and resolved.suffix != ".py":
-        raise ValueError("Security scan accepts Python source files or directories containing Python files.")
+    if resolved.is_file() and not _is_scannable_file(resolved):
+        raise ValueError(
+            "Security scan accepts Python files and supported text source/configuration files."
+        )
     return resolved
 
 
@@ -309,7 +378,7 @@ def _collect(root: Path, paths: list[str], max_files: int) -> list[Path]:
             ]
             for name in names:
                 path = folder / name
-                if name.endswith(".py") and not path.is_symlink() and path.is_file():
+                if _is_scannable_file(path) and not path.is_symlink() and path.is_file():
                     found.add(path.resolve())
                     if len(found) > max_files:
                         raise ValueError(f"Scan exceeds --max-files limit ({max_files}).")
@@ -335,6 +404,8 @@ def run_security_scan(
     parse_errors: list[dict[str, str]] = []
     skipped: list[dict[str, str]] = []
     manifest: list[dict[str, Any]] = []
+    python_files_scanned = 0
+    text_files_scanned = 0
     total_bytes = 0
 
     for path in files:
@@ -358,14 +429,19 @@ def run_security_scan(
         manifest.append({
             "path": relative, "size_bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
         })
-        try:
-            tree = ast.parse(source, filename=relative)
-        except SyntaxError as error:
-            parse_errors.append({
-                "path": relative, "error": f"Python syntax error at line {error.lineno or 1}",
-            })
-            continue
-        findings.extend(_analyze(tree, relative))
+        if path.suffix.casefold() == ".py":
+            try:
+                tree = ast.parse(source, filename=relative)
+            except SyntaxError as error:
+                parse_errors.append({
+                    "path": relative, "error": f"Python syntax error at line {error.lineno or 1}",
+                })
+                continue
+            findings.extend(_analyze(tree, relative))
+            python_files_scanned += 1
+        else:
+            findings.extend(_analyze_text(source, relative))
+            text_files_scanned += 1
 
     severities = {
         level: sum(f["severity"] == level for f in findings)
@@ -386,22 +462,27 @@ def run_security_scan(
     exit_code = 2 if not complete else (1 if strict and findings else 0)
     scanned = len(files) - len(skipped) - len(parse_errors)
     summary = (
-        f"Scanned {scanned} Python files; findings={len(findings)} "
+        f"Scanned {scanned} source files ({python_files_scanned} Python, "
+        f"{text_files_scanned} text); findings={len(findings)} "
         f"(high={severities['HIGH']}, medium={severities['MEDIUM']}); "
         f"parse_errors={len(parse_errors)}; skipped={len(skipped)}."
     )
     report = {
         "run_id": run_id, "requested_paths": paths or ["."],
         "files_discovered": len(files), "files_scanned": scanned,
+        "python_files_scanned": python_files_scanned, "text_files_scanned": text_files_scanned,
         "files_skipped": skipped, "parse_errors": parse_errors,
         "bytes_read": total_bytes, "file_manifest": manifest,
-        "complete": complete, "no_python_sources": not files, "strict": strict, "rule_set": list(_RULES),
+        "complete": complete, "no_python_sources": python_files_scanned == 0,
+        "no_scannable_sources": not files, "strict": strict, "rule_set": list(_RULES),
         "severity_counts": severities, "finding_count": len(findings),
         "findings": findings, "exit_code": exit_code,
         "limitations": [
-            "Python AST heuristics only; non-Python files and runtime behavior are not inspected.",
+            "Python checks use AST heuristics; supported non-Python files use line-oriented text heuristics only.",
+            "Text scanning covers selected source/configuration extensions and .env/Dockerfile names; unsupported formats, binary files, and runtime behavior are not inspected.",
+            "Credential detection uses names and selected token patterns; it does not decode arbitrary encodings, inspect all secret formats, or perform general data-flow analysis.",
             "Findings are potential risks requiring manual confirmation; absence of findings is not proof of security.",
-            "No general taint analysis, arbitrary alias or wrapper resolution, secret scanning, dependency auditing, or deployment inspection.",
+            "No general taint analysis, arbitrary alias or wrapper resolution, dependency auditing, or deployment inspection.",
             "At most 20,000 files, 50 MiB total source, and 2 MiB per file are considered.",
         ],
     }

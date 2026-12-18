@@ -146,7 +146,7 @@ aet security scan --path src --path tests --strict
 
 The scanner records potential findings and source locations under `.aet/`, together with a JSON report and SHA-256 manifest of scanned files. Strict mode exits non-zero when potential findings exist. Review every result; the rules are heuristics and do not establish exploitability.
 
-The scan is Python AST only. It flags credential-like string assignments and several known token formats, but does not inspect non-Python files, dependencies, deployment settings, runtime behavior, or general data flow. Secret detection is heuristic and is not a substitute for a dedicated repository-wide secret scanner. A clean result is not a security certification. See [docs/SECURITY.md](docs/SECURITY.md).
+Python files are checked with AST rules. Selected text source/configuration files are also scanned line-by-line for credential-like assignments and recognized token formats. Supported text inputs include .env variants, JSON, YAML, TOML, INI/config, shell, JavaScript/TypeScript, and selected systems-language files. Matched values are never included in findings or reports. This remains heuristic: unsupported formats, dependencies, deployment settings, runtime behavior, and general data flow are not inspected. A clean result is not a security certification. See [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Browser inspection
 
