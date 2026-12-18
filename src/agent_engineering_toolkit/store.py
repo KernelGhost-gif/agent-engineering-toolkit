@@ -11,7 +11,6 @@ from uuid import uuid4
 
 from .models import ClaimRecord, EvidenceRecord, TaskContract, utc_now
 
-
 _TABLE_INSERT_SQL = {
     "evidence": "INSERT INTO evidence(id, payload, timestamp) VALUES(?, ?, ?)",
     "claims": "INSERT INTO claims(id, payload, timestamp) VALUES(?, ?, ?)",
