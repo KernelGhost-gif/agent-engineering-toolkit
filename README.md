@@ -18,7 +18,7 @@ AET is intentionally not a universal agent sandbox. It can deny operations only 
 - **Coverage-guided fuzzing:** optional Atheris runner stores bounded campaign artifacts and reports locally.
 - **Differential testing:** compares two commands against identical corpus inputs and preserves reproducible mismatch artifacts.
 - **Deterministic schedule exploration:** enumerates bounded interleavings of cooperative tasks at explicit operation boundaries and checks invariants and postconditions.
-- **Static security checks:** read-only Python AST heuristics detect risky dynamic execution, shell use, unsafe deserialization/YAML, disabled TLS verification, weak hashes, race-prone temp paths, and dynamic SQL.
+- **Static security checks:** read-only Python AST heuristics detect risky dynamic execution, shell use, unsafe deserialization/YAML, disabled TLS verification, weak hashes, race-prone temp paths, dynamic SQL, and likely hard-coded credentials. Matched credential values are never copied into findings.
 - **Browser QA:** optional Playwright inspection at multiple viewports, screenshots, document overflow, accessible names, form labels, image alt/load checks, console exceptions, failed requests, and HTTP errors.
 - **Read-only dashboard:** a self-hosted loopback web panel derived from recorded project state.
 - **Agent connectivity:** Codex, Claude Code, and Antigravity pre-tool hook templates, plus a small stdio MCP server.
@@ -146,7 +146,7 @@ aet security scan --path src --path tests --strict
 
 The scanner records potential findings and source locations under `.aet/`, together with a JSON report and SHA-256 manifest of scanned files. Strict mode exits non-zero when potential findings exist. Review every result; the rules are heuristics and do not establish exploitability.
 
-The scan is Python AST only. It does not inspect secrets, dependencies, non-Python files, deployment settings, runtime behavior, or general data flow. A clean result is not a security certification. See [docs/SECURITY.md](docs/SECURITY.md).
+The scan is Python AST only. It flags credential-like string assignments and several known token formats, but does not inspect non-Python files, dependencies, deployment settings, runtime behavior, or general data flow. Secret detection is heuristic and is not a substitute for a dedicated repository-wide secret scanner. A clean result is not a security certification. See [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Browser inspection
 

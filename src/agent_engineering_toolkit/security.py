@@ -6,6 +6,7 @@ import ast
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -50,11 +51,34 @@ _RULES: dict[str, dict[str, str]] = {
     "AET009": {"title": "Potential SQL injection", "severity": "HIGH",
         "message": "A SQL execution call receives a dynamically formatted or concatenated query.",
         "recommendation": "Use parameterized queries and pass values separately from the SQL statement."},
+    "AET010": {"title": "Possible hard-coded credential", "severity": "HIGH",
+        "message": "A string literal is assigned to a credential-like name or matches a known secret format; the value is intentionally omitted.",
+        "recommendation": "Move credentials to a secret manager or runtime environment, and rotate exposed credentials."},
 }
 _SUBPROCESS = {
     "subprocess.run", "subprocess.call", "subprocess.check_call",
     "subprocess.check_output", "subprocess.Popen",
 }
+_SECRET_NAME_SUFFIXES = {
+    "password", "passwd", "secret", "token", "apikey", "accesskey",
+    "clientsecret", "privatekey", "secretkey", "signingkey", "authtoken",
+    "bearertoken", "refreshtoken", "accesstoken", "dbpassword",
+}
+_PLACEHOLDER_SECRETS = {
+    "changeme", "change_me", "replace_me", "your_secret_here",
+    "your_api_key", "example", "example_secret", "dummy", "placeholder",
+    "test", "testing", "password", "secret", "token", "none", "null",
+}
+_SECRET_FORMATS = (
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
+    re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b"),
+    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+)
+
+
 _DESERIALIZERS = {
     "pickle.load", "pickle.loads", "dill.load", "dill.loads", "shelve.open",
     "torch.load", "joblib.load",
@@ -112,10 +136,50 @@ def _dynamic_sql(node: ast.AST) -> bool:
     )
 
 
+def _credential_name(name: str) -> bool:
+    compact = re.sub(r"[^a-z0-9]", "", name.lower())
+    return any(compact == suffix or compact.endswith(suffix) for suffix in _SECRET_NAME_SUFFIXES)
+
+
+def _target_names(node: ast.AST) -> list[str]:
+    if isinstance(node, ast.Name):
+        return [node.id]
+    if isinstance(node, ast.Attribute):
+        return [node.attr]
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return [name for item in node.elts for name in _target_names(item)]
+    return []
+
+
+def _literal_credential(node: ast.AST) -> bool:
+    if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+        return False
+    value = node.value.strip()
+    if len(value) < 8:
+        return False
+    normalized = value.casefold()
+    if normalized in _PLACEHOLDER_SECRETS:
+        return False
+    if re.fullmatch(r"(?:your|example|dummy|sample|test|testing|placeholder|replace)[-_ ][a-z0-9_-]*", normalized):
+        return False
+    return True
+
+
+def _known_secret_format(value: str) -> bool:
+    return any(pattern.search(value) for pattern in _SECRET_FORMATS)
+
+
 def _analyze(tree: ast.AST, filename: str) -> list[dict[str, Any]]:
     aliases = _aliases(tree)
     findings: list[dict[str, Any]] = []
     seen: set[tuple[str, int, int]] = set()
+    secret_lines: set[int] = set()
+
+    def emit_secret(node: ast.AST) -> None:
+        line = int(getattr(node, "lineno", 1))
+        if line not in secret_lines:
+            secret_lines.add(line)
+            emit("AET010", node)
 
     def emit(rule_id: str, node: ast.AST) -> None:
         line = int(getattr(node, "lineno", 1))
@@ -133,6 +197,28 @@ def _analyze(tree: ast.AST, filename: str) -> list[dict[str, Any]]:
         })
 
     for node in ast.walk(tree):
+        credential_values: list[tuple[list[str], ast.AST]] = []
+        if isinstance(node, ast.Assign):
+            credential_values.extend((_target_names(target), node.value) for target in node.targets)
+        elif isinstance(node, ast.AnnAssign):
+            credential_values.append((_target_names(node.target), node.value))
+        elif isinstance(node, ast.NamedExpr):
+            credential_values.append((_target_names(node.target), node.value))
+        elif isinstance(node, ast.Call):
+            credential_values.extend(([keyword.arg], keyword.value) for keyword in node.keywords if keyword.arg)
+        elif isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    credential_values.append(([key.value], value))
+
+        for names, value in credential_values:
+            if any(_credential_name(name) for name in names) and _literal_credential(value):
+                emit_secret(value)
+
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if _known_secret_format(node.value):
+                emit_secret(node)
+
         if isinstance(node, ast.Call):
             name = _resolve(node.func, aliases) or ""
             if name in {"eval", "exec", "builtins.eval", "builtins.exec",

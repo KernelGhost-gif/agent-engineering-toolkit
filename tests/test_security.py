@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -62,6 +63,48 @@ def risky(data, url, cursor):
         self.assertEqual(self.store.findings()[0]["kind"], "static-security")
         self.assertEqual(len(result["file_manifest"]), 1)
         self.assertEqual(len(result["file_manifest"][0]["sha256"]), 64)
+
+
+    def test_detects_hard_coded_credentials_without_disclosing_values(self) -> None:
+        secrets = [
+            "not-a-real-api-secret-123",
+            "not-a-real-client-secret-456",
+            "not-a-real-password-789",
+            "ghp_012345678901234567890123456789",
+            "AKIA1234567890ABCDEF",
+        ]
+        self.write("credentials.py", f"""
+API_KEY = "{secrets[0]}"
+config = {{"client_secret": "{secrets[1]}"}}
+Client(password="{secrets[2]}")
+opaque_label = "{secrets[3]}"
+another_label = "{secrets[4]}"
+PASSWORD = "replace_me"
+""")
+        result = run_security_scan(self.store, ["credentials.py"])
+        self.assertEqual(result["finding_count"], 5)
+        self.assertEqual({item["rule_id"] for item in result["findings"]}, {"AET010"})
+        self.assertTrue(all(item["confirmed"] is False for item in result["findings"]))
+        serialized = json.dumps(result) + json.dumps(self.store.findings())
+        serialized += json.dumps(self.store.evidence())
+        report_path = (
+            self.root / ".aet" / "security-runs" / result["run_id"] / "report.json"
+        )
+        serialized += report_path.read_text(encoding="utf-8")
+        for secret in secrets:
+            self.assertNotIn(secret, serialized)
+
+    def test_does_not_flag_placeholder_credential_literals(self) -> None:
+        self.write("placeholders.py", """
+API_KEY = "replace_me"
+PASSWORD = "your_password_here"
+CLIENT_SECRET = "example_secret"
+TOKEN = "dummy-token-value"
+""")
+        result = run_security_scan(self.store, ["placeholders.py"], strict=True)
+        self.assertEqual(result["finding_count"], 0)
+        self.assertEqual(result["exit_code"], 0)
+        self.assertTrue(result["complete"])
 
     def test_safe_patterns_do_not_trigger(self) -> None:
         self.write("safe.py", """
