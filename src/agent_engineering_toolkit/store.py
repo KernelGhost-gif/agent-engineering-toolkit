@@ -12,6 +12,22 @@ from uuid import uuid4
 from .models import ClaimRecord, EvidenceRecord, TaskContract, utc_now
 
 
+_TABLE_INSERT_SQL = {
+    "evidence": "INSERT INTO evidence(id, payload, timestamp) VALUES(?, ?, ?)",
+    "claims": "INSERT INTO claims(id, payload, timestamp) VALUES(?, ?, ?)",
+    "test_runs": "INSERT INTO test_runs(id, payload, timestamp) VALUES(?, ?, ?)",
+    "operation_events": "INSERT INTO operation_events(id, payload, timestamp) VALUES(?, ?, ?)",
+    "findings": "INSERT INTO findings(id, payload, timestamp) VALUES(?, ?, ?)",
+}
+_TABLE_SELECT_SQL = {
+    "evidence": "SELECT payload FROM evidence ORDER BY timestamp",
+    "claims": "SELECT payload FROM claims ORDER BY timestamp",
+    "test_runs": "SELECT payload FROM test_runs ORDER BY timestamp",
+    "operation_events": "SELECT payload FROM operation_events ORDER BY timestamp",
+    "findings": "SELECT payload FROM findings ORDER BY timestamp",
+}
+
+
 class StateStore:
     def __init__(self, root: Path):
         self.root = root.resolve()
@@ -86,14 +102,11 @@ class StateStore:
         self.export_snapshot()
 
     def _insert(self, table: str, key: str, payload: dict[str, Any], timestamp: str) -> None:
-        permitted = {"evidence", "claims", "test_runs", "operation_events", "findings"}
-        if table not in permitted:
+        statement = _TABLE_INSERT_SQL.get(table)
+        if statement is None:
             raise ValueError("Invalid state table.")
         with self._connect() as db:
-            db.execute(
-                f"INSERT INTO {table}(id, payload, timestamp) VALUES(?, ?, ?)",
-                (key, self._json(payload), timestamp),
-            )
+            db.execute(statement, (key, self._json(payload), timestamp))
         self.export_snapshot()
 
     def add_evidence(self, evidence: EvidenceRecord) -> None:
@@ -139,17 +152,11 @@ class StateStore:
         self._insert("findings", finding["finding_id"], finding, finding["timestamp"])
 
     def _rows(self, table: str) -> list[dict[str, Any]]:
-        queries = {
-            "evidence": "SELECT payload FROM evidence ORDER BY timestamp",
-            "claims": "SELECT payload FROM claims ORDER BY timestamp",
-            "test_runs": "SELECT payload FROM test_runs ORDER BY timestamp",
-            "operation_events": "SELECT payload FROM operation_events ORDER BY timestamp",
-            "findings": "SELECT payload FROM findings ORDER BY timestamp",
-        }
-        if table not in queries:
+        statement = _TABLE_SELECT_SQL.get(table)
+        if statement is None:
             raise ValueError("Invalid state table.")
         with self._connect() as db:
-            rows = db.execute(queries[table]).fetchall()
+            rows = db.execute(statement).fetchall()
         return [json.loads(row["payload"]) for row in rows]
 
     def evidence(self) -> list[dict[str, Any]]:
