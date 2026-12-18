@@ -551,7 +551,7 @@ def run_security_scan(
             "known_fingerprints": len(known_fingerprints),
             "new_finding_count": len(new_findings),
             "suppressed_finding_count": len(findings) - len(new_findings),
-            "passed": not new_findings,
+            "passed": complete and not new_findings,
         }
     elif write_baseline_path and baseline_target:
         baseline_info = {
@@ -583,7 +583,7 @@ def run_security_scan(
         "no_scannable_sources": not files, "strict": strict, "rule_set": list(_RULES),
         "severity_counts": severities, "finding_count": len(findings),
         "new_finding_count": len(new_findings) if baseline_path else len(findings),
-        "baseline_passed": not new_findings if baseline_path else None,
+        "baseline_passed": (complete and not new_findings) if baseline_path else None,
         "new_findings": new_findings,
         "findings": findings, "baseline": baseline_info, "exit_code": exit_code,
         "limitations": [

@@ -221,7 +221,9 @@ PORT=8080
         finally:
             outside_temp.cleanup()
 
-    def test_incomplete_scan_does_not_write_a_security_baseline(self) -> None:
+    def test_incomplete_scan_does_not_write_or_replace_a_security_baseline(self) -> None:
+        original = '{"schema_version": 1, "fingerprints": ["' + ("a" * 64) + '"]}'
+        self.write("security-baseline.json", original)
         self.write("broken.py", "def broken(:\n")
         result = run_security_scan(
             self.store, ["broken.py"], write_baseline_path="security-baseline.json"
@@ -229,7 +231,20 @@ PORT=8080
         self.assertFalse(result["complete"])
         self.assertFalse(result["baseline"]["written"])
         self.assertEqual(result["exit_code"], 2)
-        self.assertFalse((self.root / "security-baseline.json").exists())
+        self.assertEqual(
+            (self.root / "security-baseline.json").read_text(encoding="utf-8"), original
+        )
+
+    def test_incomplete_baseline_comparison_never_reports_pass(self) -> None:
+        self.write("baseline.json", '{"schema_version": 1, "fingerprints": []}')
+        self.write("broken.py", "def broken(:\n")
+        result = run_security_scan(
+            self.store, ["broken.py"], strict=True, baseline_path="baseline.json"
+        )
+        self.assertFalse(result["complete"])
+        self.assertFalse(result["baseline_passed"])
+        self.assertFalse(result["baseline"]["passed"])
+        self.assertEqual(result["exit_code"], 2)
 
     def test_safe_patterns_do_not_trigger(self) -> None:
         self.write("safe.py", """
