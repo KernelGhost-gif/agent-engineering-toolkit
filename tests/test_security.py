@@ -191,6 +191,23 @@ PORT=8080
         self.assertEqual(changed["baseline"]["suppressed_finding_count"], 1)
         self.assertEqual(changed["exit_code"], 1)
 
+    def test_security_baseline_does_not_store_credential_values(self) -> None:
+        secret = "baseline-secret-value-should-never-be-written-123"
+        self.write("credentials.py", f'API_KEY = "{secret}"\n')
+        run_security_scan(
+            self.store, ["credentials.py"], write_baseline_path="security-baseline.json"
+        )
+        contents = (self.root / "security-baseline.json").read_text(encoding="utf-8")
+        self.assertNotIn(secret, contents)
+        self.assertNotIn("API_KEY", contents)
+
+    def test_security_baseline_rejects_malformed_fingerprints(self) -> None:
+        self.write("bad-fingerprints.json", '{"schema_version": 1, "fingerprints": ["not-a-hash"]}')
+        with self.assertRaisesRegex(ValueError, "fingerprints are malformed"):
+            run_security_scan(
+                self.store, ["app.py"], baseline_path="bad-fingerprints.json"
+            )
+
     def test_security_baseline_rejects_invalid_schema_and_outside_paths(self) -> None:
         self.write("bad-baseline.json", '{"schema_version": 7, "fingerprints": []}')
         with self.assertRaisesRegex(ValueError, "unsupported schema"):

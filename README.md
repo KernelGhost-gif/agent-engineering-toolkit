@@ -148,6 +148,15 @@ The scanner records potential findings and source locations under `.aet/`, toget
 
 Python files are checked with AST rules. Selected text source/configuration files are also scanned line-by-line for credential-like assignments and recognized token formats. Supported text inputs include .env variants, JSON, YAML, TOML, INI/config, shell, JavaScript/TypeScript, and selected systems-language files. Matched values are never included in findings or reports. This remains heuristic: unsupported formats, dependencies, deployment settings, runtime behavior, and general data flow are not inspected. A clean result is not a security certification. See [docs/SECURITY.md](docs/SECURITY.md).
 
+To establish a reviewed baseline and make later strict scans fail only on new findings:
+
+~~~sh
+aet security scan --path src --write-baseline security-baseline.json
+aet security scan --path src --baseline security-baseline.json --strict
+~~~
+
+Commit the baseline with the code. Its fingerprints use the rule, relative path, line, and column; moving a finding can make it appear new. An incomplete scan never writes a baseline.
+
 ## Browser inspection
 
 Install the optional browser dependency and Chromium:

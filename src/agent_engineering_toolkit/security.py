@@ -374,7 +374,11 @@ def _read_baseline(path: Path) -> set[str]:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise ValueError("Security baseline is not valid UTF-8 JSON.") from None
-    if not isinstance(document, dict) or document.get("schema_version") != 1:
+    if (
+        not isinstance(document, dict)
+        or type(document.get("schema_version")) is not int
+        or document["schema_version"] != 1
+    ):
         raise ValueError("Security baseline has an unsupported schema version.")
     fingerprints = document.get("fingerprints")
     if (
@@ -547,6 +551,7 @@ def run_security_scan(
             "known_fingerprints": len(known_fingerprints),
             "new_finding_count": len(new_findings),
             "suppressed_finding_count": len(findings) - len(new_findings),
+            "passed": not new_findings,
         }
     elif write_baseline_path and baseline_target:
         baseline_info = {
@@ -578,6 +583,7 @@ def run_security_scan(
         "no_scannable_sources": not files, "strict": strict, "rule_set": list(_RULES),
         "severity_counts": severities, "finding_count": len(findings),
         "new_finding_count": len(new_findings) if baseline_path else len(findings),
+        "baseline_passed": not new_findings if baseline_path else None,
         "new_findings": new_findings,
         "findings": findings, "baseline": baseline_info, "exit_code": exit_code,
         "limitations": [
@@ -595,16 +601,22 @@ def run_security_scan(
     store.add_evidence(EvidenceRecord(
         kind="observation",
         detail=(
-            f"Static Python security scan: {summary}; report SHA-256="
+            f"Static source/configuration security scan: {summary}; report SHA-256="
             f"{hashlib.sha256(report_path.read_bytes()).hexdigest()}."
         ),
         repository=str(root), file_path=report_path.relative_to(root).as_posix(),
-        test_scope="Local Python AST heuristic scan; findings are unconfirmed until manually validated.",
+        test_scope="Bounded Python AST and text source/configuration heuristics; findings require manual validation.",
     ))
+    baseline_written = bool(baseline_info and baseline_info.get("written"))
     store.add_event({
         "classification": "SUPPORTING", "allowed": True,
-        "operation": "static_security_scan", "target": ", ".join(paths or ["."]),
-        "reason": "Read-only Python AST scan; report saved under .aet/security-runs.",
+        "operation": "security_baseline_write" if baseline_written else "static_security_scan",
+        "target": ", ".join(paths or ["."]),
+        "reason": (
+            f"Security baseline written to {baseline_info['path']} with fingerprints only."
+            if baseline_written
+            else "Read-only source/configuration security scan; report saved under .aet/security-runs."
+        ),
         "timestamp": utc_now(),
     })
     return report
